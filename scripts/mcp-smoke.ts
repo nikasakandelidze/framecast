@@ -1,0 +1,22 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+const id = process.argv[2]; if (!id) { console.error("usage: npm run mcp:smoke <project_id>"); process.exit(1); }
+const c = new Client({ name: "t", version: "1" });
+await c.connect(new StreamableHTTPClientTransport(new URL("http://localhost:4317/mcp")));
+const tools = await c.listTools();
+console.log("tools:", tools.tools.map(t => t.name).join(", "));
+const show = (r: any) => r.content.map((x: any) => x.type === "image" ? `[image ${x.data.length}b64]` : x.text.slice(0, 300)).join(" | ");
+console.log("silences:", show(await c.callTool({ name: "detect_silences", arguments: { project_id: id } })));
+console.log("scenes:", show(await c.callTool({ name: "detect_scene_changes", arguments: { project_id: id } })).slice(0,120));
+console.log("frames:", show(await c.callTool({ name: "get_frames", arguments: { project_id: id, times: [2, 8] } })));
+console.log("storyboard:", show(await c.callTool({ name: "get_storyboard", arguments: { project_id: id, count: 8 } })));
+console.log("zooms:", show(await c.callTool({ name: "add_zooms", arguments: { project_id: id, zooms: [{ start: 1, end: 4, scale: 2, x: 0.25, y: 0.3 }, { start: 4.3, end: 8, scale: 1.6, x: 0.7, y: 0.6, to_x: 0.4, to_y: 0.5 }] } })).slice(0,80));
+console.log("cuts:", show(await c.callTool({ name: "add_cuts", arguments: { project_id: id, cuts: [{ start: 4.15, end: 6.35 }] } })).slice(0,80));
+console.log("layout:", show(await c.callTool({ name: "set_layout_segments", arguments: { project_id: id, segments: [{ start: 0, end: 1.5, mode: "camera" }, { start: 9, end: 12, mode: "split" }] } })).slice(0,60));
+console.log("text:", show(await c.callTool({ name: "add_texts", arguments: { project_id: id, texts: [{ start: 0.2, end: 1.6, text: "Demo Studio", subtitle: "Product walkthrough", style: "title" }, { start: 9.2, end: 11.5, text: "Nika", subtitle: "Founder", style: "lower-third" }] } })).slice(0,60));
+console.log("style:", show(await c.callTool({ name: "set_style", arguments: { project_id: id, background_preset: "midnight", radius: 24 } })).slice(0,60));
+console.log("bad:", show(await c.callTool({ name: "update_zoom", arguments: { project_id: id, zoom_id: "nope", scale: 2 } })));
+const p = await c.callTool({ name: "get_project", arguments: { project_id: id } });
+const j = JSON.parse((p.content as any)[0].text.replace(/^Project:\n/, ""));
+console.log("summary:", j.sourceDuration, j.outputDuration, JSON.stringify(j.keptSegments), "zooms", j.edit.zooms.length);
+await c.close();

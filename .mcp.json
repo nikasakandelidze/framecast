@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "demo-studio": {
+      "type": "http",
+      "url": "http://localhost:4317/mcp"
+    }
+  }
+}
