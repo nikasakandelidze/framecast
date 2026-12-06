@@ -157,18 +157,21 @@ Then just ask:
 
 ## How it compares
 
-| | Framecast | Loom | Screen Studio | OBS Studio |
-|---|:-:|:-:|:-:|:-:|
-| Open source | ✅ | – | – | ✅ |
-| Free, no watermark or length limit | ✅ | Paid plans | Paid | ✅ |
-| Runs in the browser | ✅ | ✅ | – | – |
-| Recordings stay on your machine | ✅ | – | ✅ | ✅ |
-| Cinematic zooms and custom framing | ✅ | Limited | ✅ | – |
-| Edit with your own AI agent (MCP) | ✅ | – | – | – |
-| Timestamped comments for the agent | ✅ | – | – | – |
-| macOS, Windows, Linux | ✅ | ✅ | macOS only | ✅ |
+There are good open-source screen recorders now. [Cap](https://github.com/CapSoftware/cap) is a great Loom alternative with an agent CLI and MCP server for your library, and [Recordly](https://github.com/webadderallorg/Recordly) is a polished Screen Studio alternative. Framecast's focus is narrower: your agent **edits** the recording, in the editor you have open, with an undo history you share.
 
-<sub>To the best of our knowledge as of December 2026. Spotted something out of date? [Open a pull request](CONTRIBUTING.md).</sub>
+| | Framecast | Cap | Recordly | Screen Studio | Loom |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Open source | ✅ MIT | ✅ AGPL-3.0 | ✅ AGPL-3.0 | – | – |
+| Free for local recording and export | ✅ | ✅ (Pro plan for more) | ✅ | Paid | Paid plans |
+| App type | Web app (Chrome) | Desktop | Desktop | Desktop | Browser and desktop |
+| Recordings stay on your machine | ✅ | ✅ (Studio mode) | ✅ | ✅ | – |
+| Zooms and custom framing | ✅ | ✅ | ✅ (auto-zoom) | ✅ | Limited |
+| Agent access over MCP | ✅ 25 tools | ✅ library, transcripts, comments | – | – | – |
+| Agent edits the timeline (cuts, zooms, layouts), live, with shared undo | ✅ | – | – | – | – |
+| Timestamped comments the agent works through | ✅ | Viewer comments | – | – | – |
+| macOS, Windows, Linux | ✅ (tested on macOS) | ✅ | ✅ | macOS only | ✅ |
+
+<sub>From each project's own docs as of December 2026; "–" means we couldn't find it there. These projects move fast, so if something is out of date, [open a pull request](CONTRIBUTING.md).</sub>
 
 ## Use cases
 
