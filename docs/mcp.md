@@ -5,6 +5,7 @@ Framecast includes a [Model Context Protocol](https://modelcontextprotocol.io) s
 - [Connect a client](#connect-a-client)
 - [How Claude edits](#how-claude-edits)
 - [Prompts that work well](#prompts-that-work-well)
+- [Skills](#skills)
 - [Tool reference](#tool-reference)
 - [Testing from the command line](#testing-from-the-command-line)
 - [Troubleshooting](#troubleshooting)
@@ -95,6 +96,18 @@ Claude reads your **private notes** first. They often say what to do ("zoom on t
 - "Use the ocean background, more padding, a softer shadow, and a rounded-square camera."
 - "Add quiet background music and studio sound, then export at 1080p 60 fps."
 
+### Skills
+
+For repeatable jobs, the repo ships [Agent Skills](../.claude/skills/) that Claude Code picks up automatically inside this folder (copy them to `~/.claude/skills/` to use them anywhere):
+
+| Skill | Use it to |
+|---|---|
+| `framecast-polish` | Do a full edit pass: trim, cut dead air, zoom on key moments, frame, add a title card. |
+| `framecast-comments` | Work through your timestamped comments, resolve each one, and leave questions as notes. |
+| `framecast-social-cut` | Turn a recording into a 9:16 or 1:1 clip with tighter zooms and a camera intro. |
+
+Other agents can read the same `SKILL.md` files as instructions.
+
 ---
 
 ## Tool reference
@@ -106,6 +119,7 @@ All tools take `project_id` (a project id or its exact name) unless noted. Times
 | Tool | What it does |
 |---|---|
 | `list_projects` | Recordings, newest first. No arguments. |
+| `import_video` | Create a project from a video file on this machine (`path`, optional `name`): a clip from an AI video model, a render from a script, or a recording from another tool. `.mp4`, `.mov`, `.m4v`, `.webm` or `.mkv`; non-WebM files are converted, which takes a while for long videos. Every other tool then works on it like a recording. |
 | `get_project` | The full edit state: trim, cuts, zooms, layouts, texts, notes, style, camera, audio, exports and the kept segments. |
 | `get_frames` | Still frames at up to 8 source times (`times`, optional `width`, default 1280). Returns images of the raw, uncropped frame; zoom focus points and crops are measured on it. |
 | `get_storyboard` | One contact-sheet image of evenly spaced raw frames (`count`, 4–24, default 12). A good first look. |

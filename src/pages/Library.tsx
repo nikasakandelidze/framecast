@@ -87,6 +87,22 @@ export function Library() {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Project | null>(null);
+  const [importing, setImporting] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const importFile = async (file: File) => {
+    setImporting(true);
+    toast({ text: `Importing “${file.name}”…`, kind: "default" });
+    try {
+      const p = await api.importVideo(file);
+      toast({ text: `Imported “${p.name}”`, kind: "default" });
+      navigate(`#/edit/${p.id}`);
+    } catch (e: any) {
+      toast({ text: e.message, kind: "error" });
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const load = () =>
     api
@@ -124,6 +140,25 @@ export function Library() {
           <span className="logo" /> Framecast
         </div>
         <div className="spacer" />
+        <input
+          ref={fileInput}
+          type="file"
+          accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.m4v,.webm,.mkv"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) importFile(f);
+          }}
+        />
+        <button
+          className="big"
+          disabled={importing}
+          onClick={() => fileInput.current?.click()}
+          data-tip="Edit an existing video: an AI-generated clip, a screen capture from another tool, a camera file"
+        >
+          {importing ? <IconSpinner size={14} /> : null} Import video
+        </button>
         <button className="primary big rec-cta" onClick={() => navigate("#/record")}>
           <span className="rec-dot" /> New recording
         </button>
@@ -141,7 +176,7 @@ export function Library() {
                 <IconFilm size={26} />
               </div>
               <b>No recordings yet</b>
-              <p className="muted">Record your screen and camera, then polish it here with zooms, cuts and titles.</p>
+              <p className="muted">Record your screen and camera, or import a video (an AI-generated clip, for example), then polish it here with zooms, cuts and titles.</p>
               <button className="primary" onClick={() => navigate("#/record")}>
                 <span className="rec-dot" /> Record your first demo
               </button>

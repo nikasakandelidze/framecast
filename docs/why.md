@@ -18,7 +18,7 @@ Every design decision below targets a specific problem with existing recorders.
 
 **The problem:** recorders bolt on AI as a black box ("auto-edit") or not at all. You can't bring your own agent, and you can't steer it.
 
-**Framecast:** a native [MCP](https://modelcontextprotocol.io) server with 24 tools, running locally next to the app. Any MCP client can drive it: Claude Code, Claude Desktop or your own agent.
+**Framecast:** a native [MCP](https://modelcontextprotocol.io) server with 25 tools, running locally next to the app. Any MCP client can drive it: Claude Code, Claude Desktop or your own agent.
 
 - **Agents can see.** `get_storyboard` and `get_frames` return images of the recording, so the agent picks zoom targets from what's actually on screen.
 - **Edits are live.** Every change appears in your open editor as the agent makes it. You watch it work.

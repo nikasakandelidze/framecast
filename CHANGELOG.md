@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Added
+
+- Import a video file as a new project, from the library's **Import video** button or the new `import_video` MCP tool, so AI-generated clips and recordings from other tools can be edited like any recording. MP4, MOV, M4V, WebM and MKV.
+- `AGENTS.md` contribution guide for coding agents (also loaded by Claude Code through `CLAUDE.md`).
+- Agent skills in `.claude/skills/`: `framecast-polish`, `framecast-comments` and `framecast-social-cut` for editing recordings over MCP, plus `framecast-mcp-tool` and `framecast-verify` for contributors.
+
 ## [0.1.0] - 2026-12-07
 
 First public release.

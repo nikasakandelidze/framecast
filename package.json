@@ -1,7 +1,7 @@
 {
   "name": "framecast",
   "version": "0.1.0",
-  "description": "Record polished product demos and edit them by hand or with Claude over MCP. A local-first Loom / Screen Studio alternative.",
+  "description": "Script, record and edit screen videos with your coding agent. Local-first, open source, MCP-native, with a capture-hidden teleprompter.",
   "keywords": [
     "screen-recorder",
     "screen-recording",
@@ -14,7 +14,12 @@
     "claude",
     "react",
     "vite",
-    "ffmpeg"
+    "ffmpeg",
+    "teleprompter",
+    "ai-video-editor",
+    "claude-code",
+    "ai-agents",
+    "local-first"
   ],
   "homepage": "https://github.com/nikasakandelidze/framecast#readme",
   "bugs": {

@@ -3,6 +3,7 @@
 This guide walks through a recording from start to finish: set up, record, edit, export.
 
 - [Recording](#recording)
+- [Importing a video](#importing-a-video)
 - [Teleprompter](#teleprompter)
 - [Framing](#framing)
 - [Editing](#editing)
@@ -42,6 +43,16 @@ Your choices are remembered for next time.
 > **Tip:** To keep the Framecast tab out of the video, share a single window or tab rather than the entire screen, or use **Crop to window**. The teleprompter is hidden from screen capture, so it never shows up either way.
 
 ---
+
+## Importing a video
+
+You don't have to record in Framecast to edit in it. Click **Import video** in the library and pick a `.mp4`, `.mov`, `.m4v`, `.webm` or `.mkv` file: a clip from an AI video model (Veo, Sora, Runway, Kling and so on), a render from your own script, or a recording made with another tool.
+
+The video becomes a new project and plays as the screen track, with no camera. Zooms, cuts, layouts, text, framing, comments, export and every MCP tool work on it exactly as they do on a recording. WebM files are used as they are; other formats are converted to WebM first, which takes a while for long videos. The original file isn't changed.
+
+An agent can do the same with the `import_video` tool:
+
+> Import ~/Downloads/launch-teaser.mp4 into Framecast, cut it to the best 15 seconds and add a title card.
 
 ## Teleprompter
 

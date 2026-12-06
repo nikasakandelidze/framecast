@@ -27,6 +27,7 @@ import { detectSilences, encodeFinal, probe, remux, run } from "./ffmpeg.js";
 import { buildMcpServer } from "./tools.js";
 import { generateMusic } from "./music.js";
 import { listUploads } from "./uploads.js";
+import { importVideo, MAX_IMPORT_BYTES, VIDEO_EXT } from "./importer.js";
 import { registerWindowRoutes } from "./windows.js";
 import { registerPrompterRoutes } from "./prompter.js";
 
@@ -176,6 +177,25 @@ api.post(
           ? b.notes.slice(0, 500).map((n: any) => ({ id: uid("n_"), time: Number(n.time) || 0, text: String(n.text ?? "").slice(0, 2000), author: "user" as const }))
           : [],
       },
+    });
+    res.json(p);
+  }),
+);
+
+// Import an existing video file (an AI-generated clip, a screen capture from another tool, ...) as a new project.
+// The raw file is the request body; ?name= and ?ext= describe it.
+api.post(
+  "/import",
+  wrap(async (req, res) => {
+    const ext = String(req.query.ext ?? "").toLowerCase();
+    if (!VIDEO_EXT.test(`x${ext}`)) throw new HttpError(400, "Video must be a .mp4, .mov, .m4v, .webm or .mkv file.");
+    if (Number(req.headers["content-length"]) > MAX_IMPORT_BYTES) throw new HttpError(413, "Video too large (max 8 GB).");
+    const p = await importVideo({
+      name: String(req.query.name ?? "Imported video"),
+      ext,
+      fill: (dest) => pipeline(req, fs.createWriteStream(dest)),
+    }).catch((e) => {
+      throw new HttpError(400, `Couldn't import that video: ${e.message}`);
     });
     res.json(p);
   }),

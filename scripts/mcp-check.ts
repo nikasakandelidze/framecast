@@ -102,6 +102,8 @@ try {
   check("redo with nothing to redo is an error", !!(await call("redo", { project_id: pid })).isError);
   const edited = payload(await call("get_project", { project_id: pid })).edit;
   check("edits persisted", edited.zooms.length === 1 && edited.cuts.length === 1 && edited.texts.length === 0 && edited.layouts.length === 0 && edited.style.aspect === "9:16");
+  check("import_video rejects other file types", /\.mp4/.test(text(await call("import_video", { path: path.join(ROOT, "package.json") }))));
+  check("import_video rejects a missing file", /No file at/.test(text(await call("import_video", { path: path.join(tmp, "nope.mp4") }))));
   check("media tools explain missing media", /not uploaded/.test(text(await call("get_frames", { project_id: pid, times: [1] }))));
   const ex = await call("export_video", { project_id: pid });
   check("export_video without an open editor fails clearly", !!ex.isError && /isn't open/.test(text(ex)));
@@ -133,6 +135,24 @@ try {
     check("detect_scene_changes", !sc.isError && payload(sc).some((t: number) => Math.abs(t - 2) < 0.2), text(sc).replace(/\s+/g, " "));
     const si = await call("detect_silences", { project_id: mp.id, min_duration: 0.5 });
     check("detect_silences", !si.isError && payload(si).some((r: any) => Math.abs(r.start - 2) < 0.2), text(si).replace(/\s+/g, " "));
+    // An MP4 (MPEG-4 Part 2 + AAC, which every ffmpeg build can write) forces the re-encode path.
+    const mp4 = path.join(tmp, "generated clip.mp4");
+    const gen4 = spawnSync("ffmpeg", [
+      "-y", "-v", "error",
+      "-f", "lavfi", "-i", "testsrc=size=320x240:rate=15:duration=3",
+      "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+      "-pix_fmt", "yuv420p", "-c:v", "mpeg4", "-c:a", "aac", "-shortest", mp4,
+    ]);
+    check("generate a test MP4", gen4.status === 0, gen4.stderr?.toString().slice(-200));
+    const iv = await call("import_video", { path: mp4 });
+    const ivp = iv.isError ? null : payload(iv);
+    check("import_video (MP4, re-encoded)", !!ivp && ivp.name === "generated clip" && ivp.duration > 2.5 && ivp.hasAudio === true, text(iv).split("\n")[0]);
+    if (ivp) check("imported video works with get_frames", !(await call("get_frames", { project_id: ivp.id, times: [1] })).isError);
+    const rest = await fetch(`${API}/import?name=rest&ext=.mp4`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: fs.readFileSync(mp4) }).then((r) => r.json() as Promise<any>);
+    check("REST import", rest.ready === true && rest.screenSize?.w === 320, rest.error ?? "");
+    const restBad = await fetch(`${API}/import?name=bad&ext=.mp4`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: "not a video" });
+    const projectsAfter = (await fetch(`${API}/projects`).then((r) => r.json())) as any[];
+    check("REST import rejects a broken file and cleans up", restBad.status === 400 && !projectsAfter.some((p) => p.name === "bad"));
     check("add_cuts rejects a range past the end", !!(await call("add_cuts", { project_id: mp.id, cuts: [{ start: 9, end: 12 }] })).isError);
   }
   await http.close();

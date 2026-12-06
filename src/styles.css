@@ -234,7 +234,7 @@ h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: 
 .brand { font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 10px; letter-spacing: -0.02em; }
 .logo {
   width: 22px; height: 22px; border-radius: 7px; background: url(/favicon.svg) center / cover; display: inline-block; position: relative;
-  box-shadow: 0 4px 12px rgba(108, 92, 255, 0.45);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 .crumb { font-size: 13px; }
 .crumb-sep { color: var(--faint); margin: 0 -2px; }

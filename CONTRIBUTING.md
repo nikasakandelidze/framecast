@@ -12,6 +12,10 @@ Thanks for helping! Bug reports, ideas, docs fixes and code are all welcome.
 
 For anything bigger than a small fix, please open an issue first so we can agree on the approach before you spend time on it.
 
+## Working with an AI agent
+
+Agent-written contributions are welcome. [AGENTS.md](AGENTS.md) is the guide for coding agents (Claude Code also reads it through [CLAUDE.md](CLAUDE.md)): commands, the invariants, and how to verify a change. The repo includes skills in [`.claude/skills/`](.claude/skills/), including `framecast-mcp-tool` for MCP tool changes and `framecast-verify` for the pre-PR checklist. You're still responsible for what you submit: review the diff, run the checks, and say in the PR that an agent helped.
+
 ## Development setup
 
 Requirements: Node.js 20+ (see [.nvmrc](.nvmrc)), ffmpeg on your `PATH`, and Chrome. Working on the macOS teleprompter or window cropping also needs the Xcode command line tools (`xcode-select --install`); the Swift helpers are compiled into `data/bin/` on first use and rebuilt automatically when their sources change (restart the server to pick up a rebuild).

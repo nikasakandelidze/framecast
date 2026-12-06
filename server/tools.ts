@@ -15,6 +15,7 @@ import {
 import { findProject, listProjects, projectDir, undo, redo, updateEdit, type ExportOptions } from "./store.js";
 import { detectScenes, detectSilences, frameAt, storyboard } from "./ffmpeg.js";
 import { importLocalImage, isUploadUrl, listUploads } from "./uploads.js";
+import { importLocalVideo } from "./importer.js";
 
 export interface ToolContext {
   requestExport: (projectId: string, options: ExportOptions) => Promise<{ ok: boolean; message: string }>;
@@ -24,7 +25,8 @@ export const INSTRUCTIONS = `Framecast is a local screen-recording editor (a Loo
 The user's app is open in a browser and updates LIVE as you edit — every change you make appears instantly in their editor and can be undone there.
 
 How to edit a recording well:
-1. list_projects -> pick the project (default: most recent).
+1. list_projects -> pick the project (default: most recent). To edit an existing video file (e.g. a clip the user
+   generated with an AI video model), import_video it first; it then behaves exactly like a recording.
 2. get_project to read the edit state. ALL times are SOURCE seconds (into the raw recording).
 3. Look at the video before deciding: get_storyboard for an overview, get_frames for exact moments,
    detect_scene_changes to find when the screen changes, detect_silences to find dead air.
@@ -128,6 +130,30 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
           ready: p.ready,
         })),
       ),
+  );
+
+  server.registerTool(
+    "import_video",
+    {
+      description:
+        "Create a new project from a video file on this machine: a clip from an AI video model (Veo, Sora, Runway, Kling...), " +
+        "a render from your own script, or a recording from another tool. Afterwards every editing tool works on it like a recording " +
+        "(it plays as the screen track, with no camera). Non-WebM files are converted, which can take a while for long videos.",
+      inputSchema: {
+        path: z.string().min(1).describe("Absolute path to a .mp4, .mov, .m4v, .webm or .mkv file on the user's machine."),
+        name: z.string().max(120).optional().describe("Project name. Defaults to the file name."),
+      },
+    },
+    async ({ path: file, name }) => {
+      const p = await importLocalVideo(file, name);
+      return ok(`Imported as project ${p.id}. Use get_storyboard to look at it before editing.`, {
+        id: p.id,
+        name: p.name,
+        duration: +p.duration.toFixed(2),
+        size: p.screenSize,
+        hasAudio: p.audioIn !== "none",
+      });
+    },
   );
 
   server.registerTool(

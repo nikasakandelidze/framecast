@@ -9,4 +9,4 @@
 | [Architecture](architecture.md) | How recording, live sync, rendering and export fit together |
 | [Troubleshooting](troubleshooting.md) | Permissions, ffmpeg, exports, MCP connection problems |
 
-New here? Read [Why Framecast exists](why.md). New to the code? Start with [Architecture](architecture.md), then [CONTRIBUTING.md](../CONTRIBUTING.md).
+New here? Read [Why Framecast exists](why.md). New to the code? Start with [Architecture](architecture.md), then [CONTRIBUTING.md](../CONTRIBUTING.md). Using a coding agent? Point it at [AGENTS.md](../AGENTS.md).

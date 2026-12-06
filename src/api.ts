@@ -43,6 +43,16 @@ export const api = {
   uploads: () => fetch("/api/uploads").then((r) => j<{ url: string; file: string }[]>(r)),
   uploadImage: (file: File) => fetch("/api/uploads", { method: "POST", headers: { "Content-Type": file.type }, body: file }).then((r) => j<{ url: string }>(r)),
   deleteUpload: (file: string) => fetch(`/api/uploads/${encodeURIComponent(file)}`, { method: "DELETE" }).then((r) => j(r)),
+  importVideo: (file: File) => {
+    const dot = file.name.lastIndexOf(".");
+    const ext = dot >= 0 ? file.name.slice(dot) : "";
+    const name = dot > 0 ? file.name.slice(0, dot) : file.name;
+    return fetch(`/api/import?name=${encodeURIComponent(name)}&ext=${encodeURIComponent(ext)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    }).then((r) => j<Project>(r));
+  },
   info: () => fetch("/api/info").then((r) => j<{ mcpUrl: string; cwd: string; stdioScript: string; dataDir: string; nodePath: string; tsxCli: string }>(r)),
   focus: (projectId?: string) => fetch(`/api/clients/${clientId}/focus`, json("POST", { projectId })).catch(() => {}),
 };
