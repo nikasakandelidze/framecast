@@ -4,12 +4,14 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # Major upgrades (React, Express, Vite, TypeScript...) are migrations, not
+    # routine bumps, so they're done deliberately by hand rather than as PRs.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
-      # Minor and patch updates land together; each major version bump gets
-      # its own PR so breaking upgrades can be handled one at a time.
       dependencies:
         patterns: ["*"]
-        update-types: ["minor", "patch"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
