@@ -122,7 +122,7 @@ try {
   const z2 = zr2.isError ? [] : payload(zr2);
   check("add_zooms batch returns just the batch", z2.length === 2 && !z2.some((z: any) => z.id === zid) && z2.every((z: any) => firstLine(zr2).includes(z.id)), firstLine(zr2));
   check("add_zooms batch stored", (await getEdit(pid)).zooms.length === 3);
-  await rejects("add_zooms rejects x > 1", "add_zooms", { project_id: pid, zooms: [{ start: 1, end: 3, x: 1.5, y: 0.4 }] }, /less than or equal to 1|too_big/i, pid);
+  await rejects("add_zooms rejects x > 1", "add_zooms", { project_id: pid, zooms: [{ start: 1, end: 3, x: 1.5, y: 0.4 }] }, /less than or equal to 1|too[ _]big/i, pid);
   await rejects("add_zooms rejects end before start", "add_zooms", { project_id: pid, zooms: [{ start: 3, end: 1, x: 0.5, y: 0.5 }] }, /end \(1s\) must be at least 0\.05s after start/, pid);
   await rejects(
     "add_zooms batch with one bad item adds nothing",
@@ -131,7 +131,7 @@ try {
     /must be at least 0\.05s after start/,
     pid,
   );
-  await rejects("add_zooms rejects scale 5", "add_zooms", { project_id: pid, zooms: [{ start: 1, end: 3, x: 0.5, y: 0.5, scale: 5 }] }, /less than or equal to 4|too_big/i, pid);
+  await rejects("add_zooms rejects scale 5", "add_zooms", { project_id: pid, zooms: [{ start: 1, end: 3, x: 0.5, y: 0.5, scale: 5 }] }, /less than or equal to 4|too[ _]big/i, pid);
   const uz = await call("update_zoom", { project_id: pid, zoom_id: zid, scale: 2.2, to_x: null });
   e = await getEdit(pid);
   const zu = e.zooms.find((z: any) => z.id === zid);
@@ -164,7 +164,7 @@ try {
   check("set_style preset", !ss.isError && e.style.background.preset === "ocean" && e.style.background.colors.length === 3 && e.style.padding === 0.1 && e.style.aspect === "9:16");
   await rejects("set_style rejects unknown preset", "set_style", { project_id: pid, background_preset: "nope" }, /background_preset|Invalid enum/i, pid);
   await rejects("set_style rejects a non-hex color", "set_style", { project_id: pid, background_colors: ["red"] }, /hex color/, pid);
-  await rejects("set_style rejects 4 colors", "set_style", { project_id: pid, background_colors: ["#000", "#111", "#222", "#333"] }, /at most 3|too_big/i, pid);
+  await rejects("set_style rejects 4 colors", "set_style", { project_id: pid, background_colors: ["#000", "#111", "#222", "#333"] }, /at most 3|too[ _]big/i, pid);
   const sc = await call("set_style", { project_id: pid, background_colors: ["#112233", "#445566"], background_angle: 90 });
   e = await getEdit(pid);
   check("set_style custom colors", !sc.isError && e.style.background.preset === "custom" && canon(e.style.background.colors) === canon(["#112233", "#445566"]) && e.style.background.angle === 90);
@@ -190,7 +190,7 @@ try {
   const sca = await call("set_camera", { project_id: pid, shape: "rounded", position: "top-left", border_color: "#ffffff" });
   e = await getEdit(pid);
   check("set_camera", !sca.isError && e.camera.shape === "rounded" && e.camera.position === "top-left" && e.camera.borderColor === "#ffffff");
-  await rejects("set_camera rejects size 1", "set_camera", { project_id: pid, size: 1 }, /less than or equal to 0\.6|too_big/i, pid);
+  await rejects("set_camera rejects size 1", "set_camera", { project_id: pid, size: 1 }, /less than or equal to 0\.6|too[ _]big/i, pid);
 
   // layouts and texts
   const lr = await call("set_layout_segments", { project_id: pid, segments: [{ start: 0, end: 1, mode: "camera" }], default_mode: "screen" });
@@ -222,7 +222,7 @@ try {
   const sa2 = await call("set_audio", { project_id: pid, enhance: false, music: true });
   e = await getEdit(pid);
   check("set_audio music on keeps the level", !sa2.isError && e.audio.enhance === false && e.audio.music?.enabled === true && e.audio.music?.level === -30);
-  await rejects("set_audio rejects music_level 0", "set_audio", { project_id: pid, music_level: 0 }, /less than or equal to -10|too_big/i, pid);
+  await rejects("set_audio rejects music_level 0", "set_audio", { project_id: pid, music_level: 0 }, /less than or equal to -10|too[ _]big/i, pid);
 
   // crop
   const cc = await call("set_crop", { project_id: pid, x: 0.1, y: 0.1, w: 0.8, h: 0.8 });
@@ -259,7 +259,7 @@ try {
   check("import_video rejects other file types", /\.mp4/.test(text(await call("import_video", { path: path.join(ROOT, "package.json") }))));
   check("import_video rejects a missing file", /No file at/.test(text(await call("import_video", { path: path.join(tmp, "nope.mp4") }))));
   await rejects("media tools explain missing media", "get_frames", { project_id: pid, times: [1] }, /not uploaded/);
-  await rejects("get_frames rejects more than 8 times", "get_frames", { project_id: pid, times: [0, 1, 2, 3, 4, 5, 6, 7, 8] }, /at most 8|too_big/i);
+  await rejects("get_frames rejects more than 8 times", "get_frames", { project_id: pid, times: [0, 1, 2, 3, 4, 5, 6, 7, 8] }, /at most 8|too[ _]big/i);
   const ex = await call("export_video", { project_id: pid });
   check("export_video without an open editor fails clearly", !!ex.isError && /isn't open/.test(text(ex)));
 
