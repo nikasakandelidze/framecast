@@ -31,6 +31,7 @@ Framecast is a small TypeScript app with two halves: a React web app that record
 | `server/music.ts` | Generates the ambient music bed procedurally (pure TypeScript, writes a WAV). |
 | `server/windows.ts`, `server/window-helper.swift` | macOS only: lists windows and streams a window's bounds for "crop to window". The Swift helper is compiled on first use. |
 | `server/prompter.ts`, `server/prompter/` | macOS only: the teleprompter. A SwiftUI panel under the notch (or floating) that is hidden from screen capture. `prompter.ts` compiles the Swift sources on first use, runs the helper and drives it over stdin/stdout with one JSON object per line. |
+| `server/importer.ts` | Video import: creates a project from an existing file, converting non-WebM formats with ffmpeg. Shared by the REST upload and the `import_video` MCP tool. |
 | `server/uploads.ts` | The wallpaper library. |
 | `src/pages/` | `Library`, `Recorder` and `Editor` screens. |
 | `src/render.ts` | Draws one output frame for a given time and edit state: background, framed screen, zoom and pan, camera bubble, layouts and transitions, text overlays. |

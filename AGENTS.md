@@ -35,6 +35,9 @@ Requirements: Node 20+ (`.nvmrc`), `ffmpeg` + `ffprobe` on `PATH`, Chrome. macOS
 | `server/tools.ts` | MCP `INSTRUCTIONS` and every tool. |
 | `server/mcp-stdio.ts` | stdio to HTTP bridge for Claude Desktop. |
 | `server/ffmpeg.ts` | probe, frames, storyboards, silence/scene detection, final encode. |
+| `server/importer.ts` | Video import (REST upload and `import_video`). |
+| `server/music.ts` | Procedural background music (writes a WAV). |
+| `server/uploads.ts` | The wallpaper library. |
 | `server/prompter*`, `server/window*` | macOS Swift helpers, compiled into `data/bin/` on first use. |
 | `src/render.ts` | Draws one output frame. Used by both preview and export. |
 | `src/exporter.ts` | Plays the edit through `render.ts` and records it. |
