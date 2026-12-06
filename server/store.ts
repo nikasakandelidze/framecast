@@ -3,7 +3,7 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import { fileURLToPath } from "node:url";
 import type { Activity, EditState, Project } from "../shared/types.js";
-import { defaultEdit } from "../shared/types.js";
+import { defaultEdit, LIMITS } from "../shared/types.js";
 
 /** Repository root. Paths default to it (not the cwd) so the server and the stdio bridge agree wherever they're launched from. */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -32,7 +32,7 @@ const undoStacks = new Map<string, EditState[]>();
 const redoStacks = new Map<string, EditState[]>();
 
 export function projectDir(id: string): string {
-  if (!/^[a-z0-9_-]+$/i.test(id)) throw new Error("bad project id");
+  if (!/^[a-z0-9_-]+$/i.test(id)) throw new HttpError(400, `Bad project id "${id}"`);
   return path.join(DATA_DIR, id);
 }
 
@@ -62,7 +62,9 @@ export function getProject(id: string): Project {
 export function findProject(idOrName: string): Project {
   try {
     return getProject(idOrName);
-  } catch {
+  } catch (e) {
+    // Only a missing or malformed id falls back to a name lookup; a corrupt project.json must surface as itself.
+    if (!(e instanceof HttpError)) throw e;
     const match = listProjects().find((p) => p.name.toLowerCase() === idOrName.toLowerCase());
     if (match) return match;
     throw new HttpError(404, `Project "${idOrName}" not found. Use list_projects to see available ids.`);
@@ -107,11 +109,22 @@ export function createProject(init: Partial<Project> & { name: string }): Projec
 export function deleteProject(id: string) {
   fs.rmSync(projectDir(id), { recursive: true, force: true });
   cache.delete(id);
+  undoStacks.delete(id);
+  redoStacks.delete(id);
   bus.emit("event", { type: "deleted", id } satisfies BusEvent);
 }
 
+const MAX_HISTORY = 200;
+
 function pushActivity(p: Project, a: Activity) {
   p.activity = [a, ...(p.activity ?? [])].slice(0, 60);
+}
+
+function pushHistory(stacks: Map<string, EditState[]>, id: string, e: EditState) {
+  const stack = stacks.get(id) ?? [];
+  stack.push(e);
+  if (stack.length > MAX_HISTORY) stack.shift();
+  stacks.set(id, stack);
 }
 
 /**
@@ -129,34 +142,28 @@ export function updateEdit(
   const result = mutate(draft, p) ?? draft;
   sanitize(result, p.duration);
   p.edit = result;
-  const undo = undoStacks.get(id) ?? [];
-  undo.push(before);
-  if (undo.length > 200) undo.shift();
-  undoStacks.set(id, undo);
+  pushHistory(undoStacks, id, before);
   redoStacks.set(id, []);
   if (meta.message) pushActivity(p, { at: Date.now(), source: meta.source, message: meta.message });
   return saveProject(p, meta.clientId);
 }
 
 export function undo(id: string, source: "user" | "claude", clientId?: string): Project {
-  const stack = undoStacks.get(id) ?? [];
-  const prev = stack.pop();
-  if (!prev) throw new HttpError(400, "Nothing to undo");
+  // Load first, so a missing project doesn't cost an undo entry.
   const p = structuredClone(getProject(id));
-  const redo = redoStacks.get(id) ?? [];
-  redo.push(p.edit);
-  redoStacks.set(id, redo);
+  const prev = undoStacks.get(id)?.pop();
+  if (!prev) throw new HttpError(400, "Nothing to undo");
+  pushHistory(redoStacks, id, p.edit);
   p.edit = prev;
   pushActivity(p, { at: Date.now(), source, message: "Undo" });
   return saveProject(p, clientId);
 }
 
 export function redo(id: string, source: "user" | "claude", clientId?: string): Project {
-  const stack = redoStacks.get(id) ?? [];
-  const next = stack.pop();
-  if (!next) throw new HttpError(400, "Nothing to redo");
   const p = structuredClone(getProject(id));
-  (undoStacks.get(id) ?? undoStacks.set(id, []).get(id)!).push(p.edit);
+  const next = redoStacks.get(id)?.pop();
+  if (!next) throw new HttpError(400, "Nothing to redo");
+  pushHistory(undoStacks, id, p.edit);
   p.edit = next;
   pushActivity(p, { at: Date.now(), source, message: "Redo" });
   return saveProject(p, clientId);
@@ -166,17 +173,30 @@ export function historyInfo(id: string) {
   return { canUndo: (undoStacks.get(id)?.length ?? 0) > 0, canRedo: (redoStacks.get(id)?.length ?? 0) > 0 };
 }
 
-const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+/** Clamp to [a, b]; anything that isn't a finite number (NaN, null, a string from a hand-written PUT) becomes `fallback`. */
+function clamp(v: unknown, a: number, b: number, fallback = a): number {
+  const n = typeof v === "number" && Number.isFinite(v) ? v : fallback;
+  return Math.min(b, Math.max(a, n));
+}
 
-/** Keep edits valid no matter who wrote them. */
-function sanitize(e: EditState, duration: number) {
-  const D = duration > 0 ? duration : Number.MAX_SAFE_INTEGER;
-  e.trim.start = clamp(e.trim.start, 0, D);
-  e.trim.end = clamp(e.trim.end || D, e.trim.start + 0.1, D);
+const { zoomScale: ZOOM_SCALE, minTrim: MIN_TRIM, minItem: MIN_ITEM } = LIMITS;
+
+/**
+ * Keep edits valid no matter who wrote them (the editor, an agent, or a hand-written REST call).
+ * Mutates `e` in place. `duration` 0 means the recording hasn't been probed yet, so times aren't capped.
+ */
+export function sanitize(e: EditState, duration: number) {
+  const known = duration > 0;
+  const D = known ? duration : Number.MAX_SAFE_INTEGER;
+  e.trim.start = clamp(e.trim.start, 0, known ? Math.max(0, D - MIN_TRIM) : D);
+  // An unset end means "to the end"; before probing there is no end to point at yet.
+  const end = e.trim.end || (known ? D : 0);
+  e.trim.end = known || end ? clamp(end, Math.min(e.trim.start + MIN_TRIM, D), D, D) : 0;
   const fixRange = <T extends { start: number; end: number }>(arr: T[]) =>
-    arr
+    (arr ?? [])
+      .filter((r) => r != null)
       .map((r) => ({ ...r, start: clamp(r.start, 0, D), end: clamp(r.end, 0, D) }))
-      .filter((r) => r.end - r.start >= 0.05)
+      .filter((r) => r.end - r.start >= MIN_ITEM)
       .sort((a, b) => a.start - b.start);
   e.notes = (e.notes ?? [])
     .filter((n) => n && typeof n.text === "string")
@@ -191,18 +211,19 @@ function sanitize(e: EditState, duration: number) {
   e.texts = fixRange(e.texts);
   e.zooms = fixRange(e.zooms).map((z) => ({
     ...z,
-    scale: clamp(z.scale, 1.05, 5),
-    x: clamp(z.x, 0, 1),
-    y: clamp(z.y, 0, 1),
-    toX: z.toX == null ? undefined : clamp(z.toX, 0, 1),
-    toY: z.toY == null ? undefined : clamp(z.toY, 0, 1),
+    scale: clamp(z.scale, ZOOM_SCALE.min, ZOOM_SCALE.max, 1.8),
+    x: clamp(z.x, 0, 1, 0.5),
+    y: clamp(z.y, 0, 1, 0.5),
+    toX: z.toX == null ? undefined : clamp(z.toX, 0, 1, 0.5),
+    toY: z.toY == null ? undefined : clamp(z.toY, 0, 1, 0.5),
     easing: z.easing ?? "smooth",
   }));
-  e.style.padding = clamp(e.style.padding, 0, 0.25);
-  e.style.radius = clamp(e.style.radius, 0, 80);
-  e.style.shadow = clamp(e.style.shadow, 0, 1);
-  e.camera.size = clamp(e.camera.size, 0.08, 0.6);
-  e.audio.volume = clamp(e.audio.volume, 0, 2);
+  e.style.padding = clamp(e.style.padding, 0, 0.25, 0.07);
+  e.style.radius = clamp(e.style.radius, 0, 80, 18);
+  e.style.shadow = clamp(e.style.shadow, 0, 1, 0.6);
+  e.camera.size = clamp(e.camera.size, 0.08, 0.6, 0.26);
+  e.audio.volume = clamp(e.audio.volume, 0, 2, 1);
+  if (e.audio.music) e.audio.music.level = clamp(e.audio.music.level, -40, -10, -26);
 }
 
 export class HttpError extends Error {

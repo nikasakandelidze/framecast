@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fmtTime, type EditState, type Project, type TextStyle } from "../../shared/types";
+import { fmtTime, LIMITS, type EditState, type Project, type TextStyle } from "../../shared/types";
 import type { Selection } from "./Timeline";
 import { CameraControls, Field, FrameControls, LAYOUT_OPTIONS, Segmented, Slider, Tabs } from "./StyleControls";
 import { IconArrowLeft, IconLayout, IconRestore, IconScissors, IconSparkle, IconTrash, IconType, IconZoom } from "./Icons";
@@ -72,7 +72,7 @@ export function Inspector({ project, edit, selection, onSelect, onLocal, onCommi
           </div>
           {project.hasScreen && <FocusPicker video={screenVideo} zoom={z} onChange={(p, msg) => patchItem("zooms", z.id, p, msg)} />}
           <Field label="Zoom amount">
-            <Slider value={z.scale} min={1.1} max={4} step={0.05} fmt={(v) => `${v.toFixed(2)}×`} onChange={(scale) => patchItem("zooms", z.id, { scale })} onCommit={() => onCommit(edit, "Zoom amount")} />
+            <Slider value={z.scale} min={LIMITS.zoomScale.min} max={LIMITS.zoomScale.max} step={0.05} fmt={(v) => `${v.toFixed(2)}×`} onChange={(scale) => patchItem("zooms", z.id, { scale })} onCommit={() => onCommit(edit, "Zoom amount")} />
           </Field>
           <Field label="Motion">
             <Segmented

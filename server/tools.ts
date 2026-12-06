@@ -7,12 +7,13 @@ import {
   BACKGROUND_PRESETS,
   fmtTime,
   keptSegments,
+  LIMITS,
   outputDuration,
   uid,
   type EditState,
   type Project,
 } from "../shared/types.js";
-import { findProject, listProjects, projectDir, undo, redo, updateEdit, type ExportOptions } from "./store.js";
+import { ASSETS_DIR, findProject, historyInfo, listProjects, projectDir, undo, redo, updateEdit, type ExportOptions } from "./store.js";
 import { detectScenes, detectSilences, frameAt, storyboard } from "./ffmpeg.js";
 import { importLocalImage, isUploadUrl, listUploads } from "./uploads.js";
 import { importLocalVideo } from "./importer.js";
@@ -70,14 +71,14 @@ function screenFile(p: Project): string {
   const dir = projectDir(p.id);
   const f = p.hasScreen ? "screen.webm" : "camera.webm";
   const file = path.join(dir, f);
-  if (!fs.existsSync(file)) throw new Error("Recording media is not uploaded yet.");
+  if (!fs.existsSync(file)) throw new Error("Recording media is not uploaded yet. Wait for the recording to finish uploading, then try again.");
   return file;
 }
 
 function audioFile(p: Project): string {
-  if (p.audioIn === "none") throw new Error("This recording has no audio track.");
+  if (p.audioIn === "none") throw new Error("This recording has no audio track, so there is nothing to analyse.");
   const file = path.join(projectDir(p.id), `${p.audioIn}.webm`);
-  if (!fs.existsSync(file)) throw new Error("Recording media is not uploaded yet.");
+  if (!fs.existsSync(file)) throw new Error("Recording media is not uploaded yet. Wait for the recording to finish uploading, then try again.");
   return file;
 }
 
@@ -97,16 +98,46 @@ async function frameNear(file: string, t: number, width: number): Promise<{ img:
   throw err instanceof Error ? err : new Error(`Couldn't read a frame at ${t.toFixed(2)}s.`);
 }
 
-/** Reject ranges that are empty, reversed or entirely past the end, instead of letting them silently disappear. */
-function checkRange(p: Project, start: number, end: number, what: string) {
-  if (end - start < 0.05) throw new Error(`${what}: end (${end}s) must be at least 0.05s after start (${start}s).`);
+/**
+ * Reject ranges that are empty, reversed or entirely past the end, instead of letting them silently disappear.
+ * `minLength` matches what sanitize() in the store would otherwise enforce by clamping (trim needs 0.1s).
+ */
+function checkRange(p: Project, start: number, end: number, what: string, minLength: number = LIMITS.minItem) {
+  if (end - start < minLength) throw new Error(`${what}: end (${end}s) must be at least ${minLength}s after start (${start}s). Swap or widen the range.`);
   if (p.duration > 0 && start > p.duration - 0.05)
-    throw new Error(`${what}: starts at ${start}s, past the end of the recording (${p.duration.toFixed(2)}s source).`);
+    throw new Error(`${what}: start (${start}s) is past the end of the recording (${p.duration.toFixed(2)}s source). Use a start before ${(p.duration - 0.05).toFixed(2)}s.`);
 }
+
+/** Copy only the fields the caller actually passed, so optional tool arguments never overwrite with undefined. */
+function assignDefined<T extends object>(target: T, patch: Partial<T>) {
+  for (const k of Object.keys(patch) as (keyof T)[]) {
+    const v = patch[k];
+    if (v !== undefined) target[k] = v as T[keyof T];
+  }
+}
+
+/** Look items up by id after updateEdit, because sanitize() may have clamped (or dropped) them. */
+function pick<T extends { id: string }>(arr: T[], ids: string[]): T[] {
+  return ids.map((id) => arr.find((x) => x.id === id)).filter((x): x is T => !!x);
+}
+
+/** Notes are moments, not ranges, so they only need to fall inside the recording. */
+function checkNoteTime(p: Project, t: number) {
+  if (p.duration > 0 && t > p.duration)
+    throw new Error(`Note: time (${t}s) is past the end of the recording (${p.duration.toFixed(2)}s source). Use a time between 0 and ${p.duration.toFixed(2)}s.`);
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const projectArg = z.string().describe("Project id (or exact name). Use list_projects to find it.");
 const time = z.number().min(0);
+const unit = z.number().min(0).max(1);
+const scale = z.number().min(LIMITS.zoomScale.min).max(LIMITS.zoomScale.max);
+const layoutMode = z.enum(["pip", "screen", "camera", "split"]);
 const easing = z.enum(["smooth", "snappy", "linear"]).optional();
+const hexColor = z.string().regex(/^#[0-9a-f]{3,8}$/i, "Use a CSS hex color like #1e3c72.");
+const noteText = z.string().max(2000).refine((s) => s.trim().length > 0, "Note text can't be empty; write what the note should say.");
+const presetNames = Object.keys(BACKGROUND_PRESETS) as [string, ...string[]];
 
 export function buildMcpServer(ctx: ToolContext): McpServer {
   const server = new McpServer({ name: "framecast", version: "0.1.0" }, { instructions: INSTRUCTIONS });
@@ -175,7 +206,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
     async ({ project_id, times, width }) => {
       const p = findProject(project_id);
       const file = screenFile(p);
-      const content: any[] = [];
+      const content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] = [];
       for (const t of times) {
         const { img, at } = await frameNear(file, Math.min(t, Math.max(0, p.duration - 0.05)), width ?? 1280);
         const note = Math.abs(at - t) > 0.01 ? ` (requested ${t.toFixed(2)}s; the recording ends at ${p.duration.toFixed(2)}s)` : "";
@@ -249,11 +280,11 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
             z.object({
               start: time,
               end: time,
-              scale: z.number().min(1.1).max(4).optional().describe("Default 1.8"),
-              x: z.number().min(0).max(1),
-              y: z.number().min(0).max(1),
-              to_x: z.number().min(0).max(1).optional(),
-              to_y: z.number().min(0).max(1).optional(),
+              scale: scale.optional().describe("Default 1.8"),
+              x: unit,
+              y: unit,
+              to_x: unit.optional(),
+              to_y: unit.optional(),
               easing,
             }),
           )
@@ -262,7 +293,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
     },
     async ({ project_id, zooms }) => {
       const ids: string[] = [];
-      const p = edit(project_id, `Claude added ${zooms.length} zoom${zooms.length > 1 ? "s" : ""}`, (e, proj) => {
+      const p = edit(project_id, `Claude added ${plural(zooms.length, "zoom")}`, (e, proj) => {
         for (const z of zooms) {
           checkRange(proj, z.start, z.end, "Zoom");
           const id = uid("z_");
@@ -270,37 +301,42 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
           e.zooms.push({ id, start: z.start, end: z.end, scale: z.scale ?? 1.8, x: z.x, y: z.y, toX: z.to_x, toY: z.to_y, easing: z.easing ?? "smooth" });
         }
       });
-      return ok(`Added zooms ${ids.join(", ")}.`, p.edit.zooms);
+      const added = pick(p.edit.zooms, ids);
+      return ok(`Added ${plural(added.length, "zoom")}: ${added.map((z) => z.id).join(", ")}.`, added);
     },
   );
 
   server.registerTool(
     "update_zoom",
     {
-      description: "Change an existing zoom (timing, scale, focus point, pan, easing).",
+      description: "Change an existing zoom (timing, scale, focus point, pan, easing). Only the fields you pass change. Returns the updated zoom.",
       inputSchema: {
         project_id: projectArg,
         zoom_id: z.string(),
         start: time.optional(),
         end: time.optional(),
-        scale: z.number().min(1.1).max(4).optional(),
-        x: z.number().min(0).max(1).optional(),
-        y: z.number().min(0).max(1).optional(),
-        to_x: z.number().min(0).max(1).nullable().optional().describe("null removes the pan"),
-        to_y: z.number().min(0).max(1).nullable().optional(),
+        scale: scale.optional(),
+        x: unit.optional(),
+        y: unit.optional(),
+        to_x: unit.nullable().optional().describe("null removes the pan"),
+        to_y: unit.nullable().optional(),
         easing,
       },
     },
     async ({ project_id, zoom_id, to_x, to_y, ...rest }) => {
       const p = edit(project_id, `Claude adjusted zoom ${zoom_id}`, (e, proj) => {
         const z = e.zooms.find((x) => x.id === zoom_id);
-        if (!z) throw new Error(`No zoom ${zoom_id}. Use get_project to see zoom ids.`);
-        for (const [k, v] of Object.entries(rest)) if (v !== undefined) (z as any)[k] = v;
+        if (!z) throw new Error(`No zoom ${zoom_id}. Use get_project to see zoom ids (edit.zooms).`);
+        assignDefined(z, rest);
         if (to_x !== undefined) z.toX = to_x ?? undefined;
         if (to_y !== undefined) z.toY = to_y ?? undefined;
         checkRange(proj, z.start, z.end, "Zoom");
       });
-      return ok("Updated.", p.edit.zooms.find((z) => z.id === zoom_id));
+      const updated = p.edit.zooms.find((z) => z.id === zoom_id);
+      // checkRange should prevent this, but never report success for a zoom the store dropped.
+      if (!updated)
+        return { content: [{ type: "text" as const, text: `Zoom ${zoom_id} fell outside the recording and was removed. Call undo to restore it, then pick a range inside the recording.` }], isError: true };
+      return ok(`Updated zoom ${zoom_id}.`, updated);
     },
   );
 
@@ -314,7 +350,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
       const set = new Set(ids);
       const found = new Set<string>();
       const keep = <T extends { id: string }>(arr: T[]) => arr.filter((x) => !(set.has(x.id) && found.add(x.id)));
-      edit(project_id, `Claude removed ${ids.length} item${ids.length > 1 ? "s" : ""}`, (e) => {
+      edit(project_id, `Claude removed ${plural(ids.length, "item")}`, (e) => {
         e.zooms = keep(e.zooms);
         e.cuts = keep(e.cuts);
         e.layouts = keep(e.layouts);
@@ -335,42 +371,49 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
     },
     async ({ project_id, kinds }) => {
       edit(project_id, `Claude cleared ${kinds.join(", ")}`, (e) => {
-        for (const k of kinds) (e as any)[k] = [];
+        for (const k of kinds) e[k] = [];
       });
-      return ok("Cleared.");
+      return ok(`Cleared ${kinds.join(", ")}.`);
     },
   );
 
   server.registerTool(
     "set_trim",
     {
-      description: "Set the in/out points of the video (source seconds). An end past the recording is clamped to its length.",
+      description: "Set the in/out points of the video (source seconds). end must be at least 0.1 s after start. An end past the recording is clamped to its length.",
       inputSchema: { project_id: projectArg, start: time, end: time },
     },
     async ({ project_id, start, end }) => {
       const p = edit(project_id, `Claude trimmed to ${fmtTime(start)}–${fmtTime(end)}`, (e, proj) => {
-        if (end - start < 0.1) throw new Error(`Trim end (${end}s) must be at least 0.1s after start (${start}s).`);
-        checkRange(proj, start, end, "Trim");
+        checkRange(proj, start, end, "Trim", LIMITS.minTrim);
         e.trim = { start, end };
       });
-      return ok(p.duration > 0 ? `Trim set. Output duration ${outputDuration(p.edit).toFixed(1)}s.` : "Trim set.");
+      const { start: s, end: t } = p.edit.trim;
+      return ok(`Trim set to ${s}s–${t}s.${p.duration > 0 ? ` Output duration ${outputDuration(p.edit).toFixed(1)}s.` : ""}`, p.edit.trim);
     },
   );
 
   server.registerTool(
     "add_cuts",
     {
-      description: "Remove ranges from the video (dead air, mistakes, loading spinners). Source seconds. Overlapping or touching cuts are merged into one.",
+      description:
+        "Remove ranges from the video (dead air, mistakes, loading spinners). Source seconds. A range that overlaps or touches an existing cut is merged into it (keeping that cut's id). Returns the new and merged cut ids and the full resulting cut list.",
       inputSchema: { project_id: projectArg, cuts: z.array(z.object({ start: time, end: time })).min(1) },
     },
     async ({ project_id, cuts }) => {
-      const p = edit(project_id, `Claude cut ${cuts.length} section${cuts.length > 1 ? "s" : ""}`, (e, proj) => {
+      let before = new Map<string, string>();
+      const p = edit(project_id, `Claude cut ${plural(cuts.length, "section")}`, (e, proj) => {
+        before = new Map(e.cuts.map((c) => [c.id, `${c.start}-${c.end}`]));
         for (const c of cuts) {
           checkRange(proj, c.start, c.end, "Cut");
           e.cuts = addCut(e.cuts, c.start, c.end);
         }
       });
-      return ok(p.duration > 0 ? `Cuts added. Output duration now ${outputDuration(p.edit).toFixed(1)}s.` : "Cuts added.", p.edit.cuts);
+      const added = p.edit.cuts.filter((c) => !before.has(c.id)).map((c) => c.id);
+      const merged = p.edit.cuts.filter((c) => before.has(c.id) && before.get(c.id) !== `${c.start}-${c.end}`).map((c) => c.id);
+      const parts = [added.length ? `added ${added.join(", ")}` : "", merged.length ? `extended existing ${merged.join(", ")}` : ""].filter(Boolean);
+      const summary = `Cuts: ${parts.join("; ") || "no change (already cut)"}.${p.duration > 0 ? ` Output duration now ${outputDuration(p.edit).toFixed(1)}s.` : ""}`;
+      return ok(summary, { added, merged, cuts: p.edit.cuts });
     },
   );
 
@@ -378,29 +421,35 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
     "set_layout_segments",
     {
       description:
-        "Add layout segments that change how screen and camera are framed over a time range. Modes: pip (screen + camera bubble), screen (screen only), camera (camera full frame, great for intros/outros), split (screen and camera side by side). Transitions animate automatically.",
+        "Add layout segments that change how screen and camera are framed over a time range. Modes: pip (screen + camera bubble), screen (screen only), camera (camera full frame, great for intros/outros), split (screen and camera side by side). Transitions animate automatically. Returns the new segments.",
       inputSchema: {
         project_id: projectArg,
-        segments: z.array(z.object({ start: time, end: time, mode: z.enum(["pip", "screen", "camera", "split"]) })).min(1),
-        default_mode: z.enum(["pip", "screen", "camera", "split"]).optional().describe("Layout used outside any segment"),
+        segments: z.array(z.object({ start: time, end: time, mode: layoutMode })).min(1),
+        default_mode: layoutMode.optional().describe("Layout used outside any segment"),
       },
     },
     async ({ project_id, segments, default_mode }) => {
-      const p = edit(project_id, `Claude set ${segments.length} layout segment${segments.length > 1 ? "s" : ""}`, (e, proj) => {
+      const ids: string[] = [];
+      const p = edit(project_id, `Claude set ${plural(segments.length, "layout segment")}`, (e, proj) => {
         for (const s of segments) {
           checkRange(proj, s.start, s.end, "Layout segment");
-          e.layouts.push({ id: uid("l_"), ...s });
+          const id = uid("l_");
+          ids.push(id);
+          e.layouts.push({ id, ...s });
         }
         if (default_mode) e.defaultLayout = default_mode;
       });
-      return ok("Layouts set.", p.edit.layouts);
+      const added = pick(p.edit.layouts, ids);
+      const def = default_mode ? ` Default layout is now ${p.edit.defaultLayout}.` : "";
+      return ok(`Added ${plural(added.length, "layout segment")}: ${added.map((l) => l.id).join(", ")}.${def}`, added);
     },
   );
 
   server.registerTool(
     "add_texts",
     {
-      description: "Add text overlays. Styles: title (big centered title card), lower-third (name/label bottom-left), caption (subtitle pill bottom-center), badge (small label top-left).",
+      description:
+        "Add text overlays. Styles: title (big centered title card), lower-third (name/label bottom-left), caption (subtitle pill bottom-center), badge (small label top-left). Returns the new overlays.",
       inputSchema: {
         project_id: projectArg,
         texts: z
@@ -417,27 +466,33 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
       },
     },
     async ({ project_id, texts }) => {
-      const p = edit(project_id, `Claude added ${texts.length} text overlay${texts.length > 1 ? "s" : ""}`, (e, proj) => {
+      const ids: string[] = [];
+      const p = edit(project_id, `Claude added ${plural(texts.length, "text overlay")}`, (e, proj) => {
         for (const t of texts) checkRange(proj, t.start, t.end, "Text");
-        for (const t of texts) e.texts.push({ id: uid("t_"), start: t.start, end: t.end, text: t.text, subtitle: t.subtitle, style: t.style ?? "caption" });
+        for (const t of texts) {
+          const id = uid("t_");
+          ids.push(id);
+          e.texts.push({ id, start: t.start, end: t.end, text: t.text, subtitle: t.subtitle, style: t.style ?? "caption" });
+        }
       });
-      return ok("Texts added.", p.edit.texts);
+      const added = pick(p.edit.texts, ids);
+      return ok(`Added ${plural(added.length, "text overlay")}: ${added.map((t) => t.id).join(", ")}.`, added);
     },
   );
 
   server.registerTool(
     "set_style",
     {
-      description: `Change the frame: aspect ratio, background, padding, corner radius, shadow. Background presets: ${Object.keys(BACKGROUND_PRESETS).join(", ")}; or pass custom colors (1 = solid, 2-3 = gradient).`,
+      description: `Change the frame: aspect ratio, background, padding, corner radius, shadow. Background presets: ${presetNames.join(", ")}; or pass custom colors (1 = solid, 2-3 = gradient). Returns the resulting style.`,
       inputSchema: {
         project_id: projectArg,
         aspect: z.enum(["16:9", "9:16", "1:1", "4:3"]).optional(),
-        background_preset: z.string().optional(),
-        background_colors: z.array(z.string()).min(1).max(4).optional().describe("CSS hex colors"),
-        background_angle: z.number().optional(),
+        background_preset: z.enum(presetNames).optional(),
+        background_colors: z.array(hexColor).min(1).max(3).optional().describe("1-3 CSS hex colors: 1 = solid, 2-3 = gradient"),
+        background_angle: z.number().optional().describe("Gradient angle in degrees"),
         padding: z.number().min(0).max(0.25).optional().describe("Fraction of output height, e.g. 0.07"),
         radius: z.number().min(0).max(80).optional().describe("Corner radius px at 1080p"),
-        shadow: z.number().min(0).max(1).optional(),
+        shadow: unit.optional(),
         background_image: z
           .string()
           .nullable()
@@ -448,36 +503,40 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
       },
     },
     async ({ project_id, aspect, background_preset, background_colors, background_angle, padding, radius, shadow, background_image, background_blur, background_dim }) => {
+      // Validate everything before importing a local image, so a bad call never leaves an orphan file in the library.
+      const proj = findProject(project_id);
       let imageUrl: string | null | undefined = background_image;
+      let imported: string | undefined;
       if (typeof background_image === "string") {
         if (background_image.startsWith("/uploads/")) {
-          if (!isUploadUrl(background_image)) throw new Error(`No uploaded image ${background_image}. Use list_background_images.`);
-        } else imageUrl = importLocalImage(background_image);
+          if (!isUploadUrl(background_image)) throw new Error(`No uploaded image ${background_image}. Use list_background_images to see what exists.`);
+        } else imageUrl = imported = importLocalImage(background_image);
       }
-      const p = edit(project_id, "Claude restyled the frame", (e) => {
-        if (aspect) e.style.aspect = aspect;
-        if (background_preset) {
-          const pr = BACKGROUND_PRESETS[background_preset];
-          if (!pr) throw new Error(`Unknown preset ${background_preset}`);
-          e.style.background = { preset: background_preset, ...pr };
-        }
-        if (background_colors) e.style.background = { preset: "custom", colors: background_colors, angle: background_angle ?? e.style.background.angle };
-        else if (background_angle != null) e.style.background.angle = background_angle;
-        if (padding != null) e.style.padding = padding;
-        if (radius != null) e.style.radius = radius;
-        if (shadow != null) e.style.shadow = shadow;
-        const bg = e.style.background;
-        if (imageUrl === null || ((background_preset || background_colors) && imageUrl === undefined)) delete bg.image;
-        if (imageUrl) {
-          bg.image = imageUrl;
-          bg.preset = "image";
-          bg.blur ??= 0;
-          bg.dim ??= 0;
-        }
-        if (background_blur != null) bg.blur = background_blur;
-        if (background_dim != null) bg.dim = background_dim;
-      });
-      return ok("Style updated.", p.edit.style);
+      try {
+        const p = edit(proj.id, "Claude restyled the frame", (e) => {
+          if (aspect) e.style.aspect = aspect;
+          if (background_preset) e.style.background = { preset: background_preset, ...BACKGROUND_PRESETS[background_preset] };
+          if (background_colors) e.style.background = { preset: "custom", colors: background_colors, angle: background_angle ?? e.style.background.angle };
+          else if (background_angle != null) e.style.background.angle = background_angle;
+          if (padding != null) e.style.padding = padding;
+          if (radius != null) e.style.radius = radius;
+          if (shadow != null) e.style.shadow = shadow;
+          const bg = e.style.background;
+          if (imageUrl === null || ((background_preset || background_colors) && imageUrl === undefined)) delete bg.image;
+          if (imageUrl) {
+            bg.image = imageUrl;
+            bg.preset = "image";
+            bg.blur ??= 0;
+            bg.dim ??= 0;
+          }
+          if (background_blur != null) bg.blur = background_blur;
+          if (background_dim != null) bg.dim = background_dim;
+        });
+        return ok("Style updated.", p.edit.style);
+      } catch (err) {
+        if (imported) fs.rmSync(path.join(ASSETS_DIR, path.basename(imported)), { force: true });
+        throw err;
+      }
     },
   );
 
@@ -488,8 +547,8 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
         "Crop the screen recording for the whole video (e.g. to cut away a browser bar, a second monitor, or empty space). x, y (top-left corner), w, h are normalized 0-1 over the raw screen frame, like zoom focus points; x + w and y + h must be at most 1, and w, h at least 0.05. Zoom focus points stay in raw-frame coordinates. Pass clear=true to remove the crop.",
       inputSchema: {
         project_id: projectArg,
-        x: z.number().min(0).max(1).optional(),
-        y: z.number().min(0).max(1).optional(),
+        x: unit.optional(),
+        y: unit.optional(),
         w: z.number().min(0.05).max(1).optional(),
         h: z.number().min(0.05).max(1).optional(),
         clear: z.boolean().optional(),
@@ -501,8 +560,8 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
           delete e.crop;
           return;
         }
-        if (x == null || y == null || w == null || h == null) throw new Error("Pass x, y, w and h, or clear=true.");
-        if (x + w > 1.0001 || y + h > 1.0001) throw new Error(`The crop must stay inside the frame: x + w (${x + w}) and y + h (${y + h}) must be at most 1.`);
+        if (x == null || y == null || w == null || h == null) throw new Error("Crop is missing x, y, w or h: pass all four, or clear=true to remove the crop.");
+        if (x + w > 1.0001 || y + h > 1.0001) throw new Error(`Crop goes outside the frame: x + w (${x + w}) and y + h (${y + h}) must each be at most 1. Shrink w/h or move x/y.`);
         e.crop = { x, y, w: Math.min(w, 1 - x), h: Math.min(h, 1 - y) };
       });
       return ok(p.edit.crop ? "Crop set." : "Crop removed.", p.edit.crop ?? null);
@@ -519,39 +578,47 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
     "add_notes",
     {
       description:
-        "Add private timestamped notes (never shown in the video). Use them to leave the user review comments, questions, or suggestions tied to a moment.",
+        "Add private timestamped notes (never shown in the video). Use them to leave the user review comments, questions, or suggestions tied to a moment. Returns the new notes.",
       inputSchema: {
         project_id: projectArg,
-        notes: z.array(z.object({ time, text: z.string().min(1).max(2000) })).min(1),
+        notes: z.array(z.object({ time: time.describe("Source seconds, within the recording"), text: noteText })).min(1),
       },
     },
     async ({ project_id, notes }) => {
-      const p = edit(project_id, `Claude left ${notes.length} note${notes.length > 1 ? "s" : ""}`, (e) => {
-        for (const n of notes) e.notes.push({ id: uid("n_"), time: n.time, text: n.text, author: "claude" });
+      const ids: string[] = [];
+      const p = edit(project_id, `Claude left ${plural(notes.length, "note")}`, (e, proj) => {
+        for (const n of notes) checkNoteTime(proj, n.time);
+        for (const n of notes) {
+          const id = uid("n_");
+          ids.push(id);
+          e.notes.push({ id, time: n.time, text: n.text, author: "claude" });
+        }
       });
-      return ok("Notes added.", p.edit.notes);
+      const added = pick(p.edit.notes, ids);
+      return ok(`Added ${plural(added.length, "note")}: ${added.map((n) => n.id).join(", ")}.`, added);
     },
   );
 
   server.registerTool(
     "update_note",
     {
-      description: "Edit a private note, or mark it done after you've handled what it asks.",
+      description: "Edit a private note, or mark it done after you've handled what it asks. Only the fields you pass change. Returns the updated note.",
       inputSchema: {
         project_id: projectArg,
         note_id: z.string(),
-        text: z.string().max(2000).optional(),
+        text: noteText.optional(),
         time: time.optional(),
         done: z.boolean().optional(),
       },
     },
     async ({ project_id, note_id, ...rest }) => {
-      const p = edit(project_id, rest.done ? "Claude resolved a note" : "Claude updated a note", (e) => {
+      const p = edit(project_id, rest.done ? "Claude resolved a note" : "Claude updated a note", (e, proj) => {
         const n = e.notes.find((x) => x.id === note_id);
         if (!n) throw new Error(`No note ${note_id}. Use get_project to see note ids (edit.notes).`);
-        for (const [k, v] of Object.entries(rest)) if (v !== undefined) (n as any)[k] = v;
+        if (rest.time !== undefined) checkNoteTime(proj, rest.time);
+        assignDefined(n, rest);
       });
-      return ok("Updated.", p.edit.notes.find((n) => n.id === note_id));
+      return ok(`Updated note ${note_id}.`, p.edit.notes.find((n) => n.id === note_id));
     },
   );
 
@@ -572,7 +639,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
     },
     async ({ project_id, border_color, ...rest }) => {
       const p = edit(project_id, "Claude adjusted the camera", (e) => {
-        for (const [k, v] of Object.entries(rest)) if (v !== undefined) (e.camera as any)[k] = v;
+        assignDefined(e.camera, rest);
         if (border_color) e.camera.borderColor = border_color;
       });
       return ok("Camera updated.", p.edit.camera);
@@ -583,7 +650,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
     "set_audio",
     {
       description:
-        "Audio settings applied on export. enhance = denoise + compressor + loudness normalization to -16 LUFS. music = a soft generated ambient bed mixed under the voice (ducked while speaking); music_level is its loudness in dBFS (default -26; -32 is subtle, -20 is prominent).",
+        "Audio settings applied on export. enhance = denoise + compressor + loudness normalization to -16 LUFS. music = a soft generated ambient bed mixed under the voice (ducked while speaking), on or off; music_level is its loudness in dBFS (default -26; -32 is subtle, -20 is prominent). Setting music_level alone does not turn music on or off.",
       inputSchema: {
         project_id: projectArg,
         enhance: z.boolean().optional(),
@@ -597,7 +664,8 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
         if (enhance != null) e.audio.enhance = enhance;
         if (volume != null) e.audio.volume = volume;
         if (music != null || music_level != null) {
-          e.audio.music = { enabled: music ?? e.audio.music?.enabled ?? true, level: music_level ?? e.audio.music?.level ?? -26 };
+          // Only `music` switches the bed on; a level on its own is just remembered for when it is.
+          e.audio.music = { enabled: music ?? e.audio.music?.enabled ?? false, level: music_level ?? e.audio.music?.level ?? -26 };
         }
       });
       return ok("Audio updated.", p.edit.audio);
@@ -608,7 +676,9 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
     "undo",
     { description: "Undo the last edit (yours or the user's).", inputSchema: { project_id: projectArg } },
     async ({ project_id }) => {
-      undo(findProject(project_id).id, "claude");
+      const id = findProject(project_id).id;
+      if (!historyInfo(id).canUndo) throw new Error("Nothing to undo: there are no edits in this session's history (it resets when the app restarts).");
+      undo(id, "claude");
       return ok("Undone.");
     },
   );
@@ -617,7 +687,9 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
     "redo",
     { description: "Redo the last undone edit.", inputSchema: { project_id: projectArg } },
     async ({ project_id }) => {
-      redo(findProject(project_id).id, "claude");
+      const id = findProject(project_id).id;
+      if (!historyInfo(id).canRedo) throw new Error("Nothing to redo: redo only works right after undo, before any new edit.");
+      redo(id, "claude");
       return ok("Redone.");
     },
   );

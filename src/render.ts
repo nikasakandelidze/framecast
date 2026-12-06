@@ -5,14 +5,14 @@ export interface RenderSources {
   camera?: HTMLVideoElement | null;
 }
 
-interface Rect {
+export interface Rect {
   x: number;
   y: number;
   w: number;
   h: number;
 }
 
-interface LayoutState {
+export interface LayoutState {
   screen: Rect;
   screenAlpha: number;
   cam: Rect;
@@ -78,35 +78,71 @@ function mixZoom(a: ZoomState, b: ZoomState, k: number): ZoomState {
   return { scale: lerp(a.scale, b.scale, k), cx: lerp(a.cx, b.cx, k), cy: lerp(a.cy, b.cy, k) };
 }
 
+/** A stretch of time during which one zoom is in charge of the camera. */
+interface ZoomSpan {
+  z: Zoom;
+  a: number;
+  b: number;
+}
+
+/**
+ * Split the timeline into spans, each owned by one zoom. Where zooms overlap, the one that started last
+ * owns the overlap (ties: the shorter one, then id, so array order never matters); when a nested zoom ends,
+ * the zoom around it takes back over for the rest of its own range. Zero-length zooms own nothing.
+ */
+function zoomSpans(zooms: Zoom[]): ZoomSpan[] {
+  const owner = (x: Zoom, y: Zoom) => x.start - y.start || y.end - x.end || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0);
+  const real = zooms.filter((z) => z.end > z.start);
+  const cuts = [...new Set(real.flatMap((z) => [z.start, z.end]))].sort((x, y) => x - y);
+  const spans: ZoomSpan[] = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const a = cuts[i]!;
+    const b = cuts[i + 1]!;
+    let best: Zoom | undefined;
+    for (const z of real) if (z.start <= a && z.end >= b && (!best || owner(z, best) > 0)) best = z;
+    if (!best) continue;
+    const last = spans[spans.length - 1];
+    if (last && last.z === best && last.b === a) last.b = b;
+    else spans.push({ z: best, a, b });
+  }
+  return spans;
+}
+
 export function zoomAt(zooms: Zoom[], t: number): ZoomState {
-  const zs = [...zooms].sort((a, b) => a.start - b.start);
-  for (let i = 0; i < zs.length; i++) {
-    const z = zs[i];
-    const prev = zs[i - 1];
-    const next = zs[i + 1];
-    const linkedPrev = prev && z.start - prev.end < LINK_GAP && z.start >= prev.end - 0.01;
-    const linkedNext = next && next.start - z.end < LINK_GAP && next.start >= z.end - 0.01;
-    if (t >= z.start && t <= z.end) {
-      const e = EASE[z.easing ?? "smooth"];
-      const ramp = Math.max(1e-3, Math.min(e.ramp, (z.end - z.start) * 0.4)); // > 0: a zero-length zoom must not divide by zero
-      const hold = holdState(z, t);
-      const from = linkedPrev ? holdState(prev, prev.end) : BASE;
-      const inK = e.fn(clamp((t - z.start) / ramp));
-      let s = mixZoom(from, hold, inK);
-      if (!linkedNext) {
-        const outK = e.fn(clamp((z.end - t) / ramp));
-        s = mixZoom(BASE, s, outK);
-      }
+  const spans = zoomSpans(zooms);
+  // The state reached at the end of each span; a linked span glides on from it. Usually the zoom's hold state,
+  // but a short or interrupted span may still be mid-ramp, and starting from anything else would jump.
+  let fromPrev: ZoomState = BASE;
+  for (let i = 0; i < spans.length; i++) {
+    const { z, a, b } = spans[i]!;
+    const prev = spans[i - 1];
+    const next = spans[i + 1];
+    const linkedPrev = !!prev && a - prev.b < LINK_GAP;
+    const linkedNext = !!next && next.a - b < LINK_GAP;
+    const e = EASE[z.easing ?? "smooth"];
+    const ramp = Math.max(1e-3, Math.min(e.ramp, (b - a) * 0.4)); // > 0: a zero-length span must not divide by zero
+    const from = linkedPrev ? fromPrev : BASE;
+    // Pans are timed over the zoom's own range, not the span, so a nested zoom doesn't speed up the outer pan.
+    const glide = (u: number) => mixZoom(from, holdState(z, u), e.fn(clamp((u - a) / ramp)));
+    if (t >= a && t <= b) {
+      let s = glide(t);
+      if (!linkedNext) s = mixZoom(BASE, s, e.fn(clamp((b - t) / ramp)));
       return s;
     }
-    if (linkedNext && t > z.end && t < next.start) return holdState(z, z.end);
+    fromPrev = glide(b);
+    if (linkedNext && t > b && t < next.a) return fromPrev;
   }
   return BASE;
 }
 
 // ---------- layout ----------
-function modeAt(edit: EditState, t: number): LayoutMode {
-  const seg = edit.layouts.find((s) => t >= s.start && t < s.end);
+/** Overlapping segments: the one that started last wins, so the array order never matters. */
+export function modeAt(edit: EditState, t: number): LayoutMode {
+  let seg: EditState["layouts"][number] | undefined;
+  for (const s of edit.layouts) {
+    if (!(t >= s.start && t < s.end)) continue;
+    if (!seg || s.start > seg.start || (s.start === seg.start && (s.end > seg.end || (s.end === seg.end && s.id > seg.id)))) seg = s;
+  }
   return seg ? seg.mode : edit.defaultLayout;
 }
 
@@ -172,24 +208,20 @@ function layoutFor(mode: LayoutMode, W: number, H: number, edit: EditState, scre
 
 const LAYOUT_T = 0.55;
 
-function layoutAt(edit: EditState, t: number, W: number, H: number, screenAspect: number, hasScreen: boolean, hasCam: boolean, zoomAmt: number): LayoutState {
+export function layoutAt(edit: EditState, t: number, W: number, H: number, screenAspect: number, hasScreen: boolean, hasCam: boolean, zoomAmt: number): LayoutState {
   const cur = modeAt(edit, t);
-  let from: LayoutMode | null = null;
-  let p = 1;
+  const to = layoutFor(cur, W, H, edit, screenAspect, hasScreen, hasCam, zoomAmt);
+  // Only the latest mode change within LAYOUT_T animates; it starts from whatever was on screen just before it
+  // (possibly mid-way through an earlier transition), so quick successive changes chain instead of snapping.
+  let b = -Infinity;
   for (const s of edit.layouts) {
-    for (const b of [s.start, s.end]) {
-      if (b > edit.trim.start + 0.01 && t >= b && t < b + LAYOUT_T) {
-        const before = modeAt(edit, b - 0.001);
-        if (before !== cur) {
-          from = before;
-          p = easeInOutCubic((t - b) / LAYOUT_T);
-        }
-      }
+    for (const x of [s.start, s.end]) {
+      if (x > b && x > edit.trim.start + 0.01 && t >= x && t < x + LAYOUT_T && modeAt(edit, x - 0.001) !== modeAt(edit, x)) b = x;
     }
   }
-  const to = layoutFor(cur, W, H, edit, screenAspect, hasScreen, hasCam, zoomAmt);
-  if (!from) return to;
-  const a = layoutFor(from, W, H, edit, screenAspect, hasScreen, hasCam, zoomAmt);
+  if (b === -Infinity) return to;
+  const a = layoutAt(edit, b - 0.001, W, H, screenAspect, hasScreen, hasCam, zoomAmt);
+  const p = easeInOutCubic((t - b) / LAYOUT_T);
   return {
     screen: lerpRect(a.screen, to.screen, p),
     screenAlpha: lerp(a.screenAlpha, to.screenAlpha, p),
@@ -298,13 +330,13 @@ function drawCover(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, r: Rect, 
   } else ctx.drawImage(v, sx, sy, sw, sh, r.x, r.y, r.w, r.h);
 }
 
-/** The crop kept inside the frame; a missing or degenerate one (zero/negative size, NaN) means the full frame. */
-function safeCrop(c: EditState["crop"]): Rect {
+/** The crop clipped to the frame on every edge; a missing or degenerate one (zero/negative size, NaN) means the full frame. */
+export function safeCrop(c: EditState["crop"]): Rect {
   if (!c || ![c.x, c.y, c.w, c.h].every(Number.isFinite)) return { x: 0, y: 0, w: 1, h: 1 };
   const x = clamp(c.x);
   const y = clamp(c.y);
-  const w = Math.min(c.w, 1 - x);
-  const h = Math.min(c.h, 1 - y);
+  const w = clamp(c.x + c.w) - x;
+  const h = clamp(c.y + c.h) - y;
   return w > 0.001 && h > 0.001 ? { x, y, w, h } : { x: 0, y: 0, w: 1, h: 1 };
 }
 

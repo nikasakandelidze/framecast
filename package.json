@@ -46,7 +46,9 @@
     "typecheck": "tsc --noEmit",
     "mcp:smoke": "tsx scripts/mcp-smoke.ts",
     "mcp:call": "tsx scripts/mcp-call.ts",
-    "test:mcp": "tsx scripts/mcp-check.ts"
+    "test:mcp": "tsx scripts/mcp-check.ts",
+    "test": "tsx scripts/test.ts",
+    "check": "npm run typecheck && npm test && npm run build && npm run test:mcp"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

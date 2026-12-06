@@ -37,7 +37,16 @@ function writeWav(file: string, L: Float32Array, R: Float32Array) {
     buf.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(L[i] * 32767))), 44 + i * 4);
     buf.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(R[i] * 32767))), 46 + i * 4);
   }
-  fs.writeFileSync(file, buf);
+  // Written aside and renamed into place: the file is cached by name, so a crash mid-write must not leave
+  // a truncated WAV that every later export would reuse.
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, buf);
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
 }
 
 /** Render `seconds` of music to a 16-bit stereo WAV, normalized to about -20 dBFS RMS. */

@@ -241,20 +241,23 @@ export function Editor({ id }: { id: string }) {
   const add = (kind: "zoom" | "cut" | "layout" | "text") => {
     const e = editRef.current;
     if (!e || !project) return;
-    const t = timeStore.get();
-    const end = (len: number) => Math.min(project.duration, t + len);
+    const len = Math.min(kind === "cut" ? 1.5 : 3, project.duration);
+    if (len < 0.1) return;
+    // Near the end, shift the item back so it still has its full length instead of collapsing to zero.
+    const t = Math.max(0, Math.min(timeStore.get(), project.duration - len));
+    const end = t + len;
     const newId = uid(kind[0] + "_");
     let next: EditState;
-    if (kind === "zoom") next = { ...e, zooms: [...e.zooms, { id: newId, start: t, end: end(3), scale: 1.8, x: 0.5, y: 0.5, easing: "smooth" }] };
+    if (kind === "zoom") next = { ...e, zooms: [...e.zooms, { id: newId, start: t, end, scale: 1.8, x: 0.5, y: 0.5, easing: "smooth" }] };
     else if (kind === "cut") {
-      const cuts = addCut(e.cuts, t, end(1.5), newId);
+      const cuts = addCut(e.cuts, t, end, newId);
       next = { ...e, cuts };
       commit(next, "Added cut");
       setSelection({ kind, id: cuts.find((c) => c.start <= t + 0.001 && c.end >= t)?.id ?? newId });
       return;
     }
-    else if (kind === "layout") next = { ...e, layouts: [...e.layouts, { id: newId, start: t, end: end(3), mode: e.defaultLayout === "camera" ? "pip" : "camera" }] };
-    else next = { ...e, texts: [...e.texts, { id: newId, start: t, end: end(3), text: "Your text here", style: "caption" }] };
+    else if (kind === "layout") next = { ...e, layouts: [...e.layouts, { id: newId, start: t, end, mode: e.defaultLayout === "camera" ? "pip" : "camera" }] };
+    else next = { ...e, texts: [...e.texts, { id: newId, start: t, end, text: "Your text here", style: "caption" }] };
     commit(next, `Added ${kind}`);
     setSelection({ kind, id: newId });
   };
@@ -313,12 +316,14 @@ export function Editor({ id }: { id: string }) {
   };
 
   const removeSilences = async () => {
-    const e = editRef.current;
-    if (!e || silenceBusy) return;
+    if (!editRef.current || silenceBusy) return;
     setSilenceBusy(true);
     try {
       const pad = 0.15;
       const found = await api.silences(id, 0.8);
+      // Read the edit after the await: cuts or trims made while detection ran must survive.
+      const e = editRef.current;
+      if (!e) return;
       let cuts = e.cuts;
       let n = 0;
       let total = 0;
@@ -333,7 +338,7 @@ export function Editor({ id }: { id: string }) {
       if (!n) flash("No long silences found");
       else {
         const label = `${n} ${n === 1 ? "silence" : "silences"}`;
-        await commit({ ...editRef.current!, cuts }, `Removed ${label}`);
+        await commit({ ...e, cuts }, `Removed ${label}`);
         flash(`Removed ${label} (${total.toFixed(1)}s)`, true);
       }
     } catch (err: any) {

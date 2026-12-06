@@ -190,6 +190,16 @@ export const ASPECT_SIZES: Record<Aspect, { w: number; h: number }> = {
   "4:3": { w: 1440, h: 1080 },
 };
 
+/** Edit limits shared by the store's sanitizer, the MCP tools and the editor UI, so all three agree. */
+export const LIMITS = {
+  /** Zoom scale range. */
+  zoomScale: { min: 1.1, max: 4 },
+  /** Shortest trimmed video, in seconds. */
+  minTrim: 0.1,
+  /** Shortest zoom, cut, layout segment or text overlay, in seconds; shorter ones are dropped. */
+  minItem: 0.05,
+} as const;
+
 export function defaultStyle(): FrameStyle {
   return {
     aspect: "16:9",
@@ -267,6 +277,43 @@ export function outputDuration(edit: EditState): number {
   return keptSegments(edit).reduce((a, [s, e]) => a + (e - s), 0);
 }
 
+/** A segment of source time to play during export. */
+export interface Seg {
+  start: number;
+  end: number;
+  /** dissolve length into the next segment (0 = hard cut) */
+  xOut: number;
+}
+
+/**
+ * Plan the playback segments. With dissolves, each join is centred on the cut: the outgoing
+ * segment runs X/2 past its end and the incoming one starts X/2 early, and the two overlap for X.
+ * Output length is unchanged. Joins next to very short segments fall back to a hard cut.
+ */
+export function planSegments(edit: EditState, duration: number): Seg[] {
+  const kept = keptSegments(edit);
+  const X = edit.transition?.style === "dissolve" ? Math.min(1, Math.max(0.1, edit.transition.duration)) : 0;
+  const segs: Seg[] = kept.map(([a, b]) => ({ start: a, end: b, xOut: 0 }));
+  if (!X) return segs;
+  for (let i = 0; i < segs.length - 1; i++) {
+    const a = segs[i];
+    const b = segs[i + 1];
+    // per-join override: the cut(s) covering this gap may set their own dissolve length
+    const gapCuts = edit.cuts.filter((c) => c.start < kept[i + 1][0] && c.end > kept[i][1]);
+    const fades = gapCuts.map((c) => c.fade).filter((f): f is number => typeof f === "number");
+    const Xj = fades.length ? Math.min(X, ...fades) : X;
+    if (Xj < 0.02) continue;
+    const half = Xj / 2;
+    const okA = kept[i][1] - kept[i][0] > Xj * 1.5 && kept[i][1] + half <= duration;
+    const okB = kept[i + 1][1] - kept[i + 1][0] > Xj * 1.5 && kept[i + 1][0] - half >= 0;
+    if (!okA || !okB) continue;
+    a.end = kept[i][1] + half;
+    b.start = kept[i + 1][0] - half;
+    a.xOut = Xj;
+  }
+  return segs;
+}
+
 /** If t falls in a removed region, the next playable source time (or null at the end). */
 export function nextPlayable(edit: EditState, t: number): number | null {
   for (const [s, e] of keptSegments(edit)) {
@@ -278,8 +325,10 @@ export function nextPlayable(edit: EditState, t: number): number | null {
 
 export function fmtTime(t: number): string {
   if (!isFinite(t)) return "0:00";
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
+  // Round to tenths before splitting so 59.96 becomes 1:00.0, not 0:60.0.
+  const tenths = Math.round(Math.max(0, t) * 10);
+  const m = Math.floor(tenths / 600);
+  const s = (tenths - m * 600) / 10;
   return `${m}:${s.toFixed(1).padStart(4, "0")}`;
 }
 

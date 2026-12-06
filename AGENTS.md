@@ -17,13 +17,15 @@ Requirements: Node 20+ (`.nvmrc`), `ffmpeg` + `ffprobe` on `PATH`, Chrome. macOS
 |---|---|
 | `npm install` | Install dependencies. |
 | `npm run dev` | API + MCP on :4317 and the Vite app on :5173. Long-running: start it in the background or through your harness's dev-server tool (`.claude/launch.json` defines `framecast`, plus `framecast-alt-ports` on :4327/:5183 if the default ports are taken). |
+| `npm run check` | Everything CI runs: typecheck, unit tests, build, MCP check. |
 | `npm run typecheck` | `tsc --noEmit` over everything. |
+| `npm test` | Unit and integration tests in `test/` (`node:test` via `tsx`). `npm test -- <substring>` runs matching files only. |
 | `npm run build` | Vite build into `dist/`. |
 | `npm run test:mcp` | End-to-end MCP check on a throwaway server with an empty data folder. Needs no running app; uses ffmpeg if present. |
 | `npm run mcp:call -- <tool> '<json>'` | Call one MCP tool against the running app. |
 | `npm run mcp:smoke -- <project_id>` | Run a set of tools against a real project (it edits it). |
 
-**Definition of done** for any code change: `npm run typecheck`, `npm run build` and `npm run test:mcp` all pass. CI runs exactly these. There is no unit-test runner; don't add one as a side effect of an unrelated change.
+**Definition of done** for any code change: `npm run check` passes (typecheck, unit tests, build, MCP check; CI runs exactly these). Bug fixes come with a test that fails without the fix. Tests use Node's built-in `node:test`; don't add a test framework. See [CONTRIBUTING.md#tests](CONTRIBUTING.md#tests) for conventions.
 
 ## Repository map
 
@@ -42,7 +44,8 @@ Requirements: Node 20+ (`.nvmrc`), `ffmpeg` + `ffprobe` on `PATH`, Chrome. macOS
 | `src/render.ts` | Draws one output frame. Used by both preview and export. |
 | `src/exporter.ts` | Plays the edit through `render.ts` and records it. |
 | `src/pages/`, `src/components/` | UI. |
-| `scripts/` | MCP test scripts. `mcp-check.ts` is what CI runs. |
+| `scripts/` | `test.ts` (unit test runner) and MCP test scripts. `mcp-check.ts` is the end-to-end check CI runs. |
+| `test/` | Unit and integration tests, mirroring `shared/`, `src/` and `server/`. |
 | `docs/` | User and developer docs. |
 | `data/` | Local recordings. Git-ignored. Never commit it, never delete it without being asked. |
 

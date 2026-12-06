@@ -78,23 +78,51 @@ export async function storyboard(file: string, duration: number, count: number, 
 
 export async function detectSilences(file: string, noiseDb = -35, minDur = 0.7): Promise<{ start: number; end: number }[]> {
   const { stderr } = await run("ffmpeg", ["-v", "info", "-i", file, "-vn", "-af", `silencedetect=noise=${noiseDb}dB:d=${minDur}`, "-f", "null", "-"]);
+  return parseSilences(stderr);
+}
+
+const hms = (h: string, m: string, s: string) => Number(h) * 3600 + Number(m) * 60 + Number(s);
+
+/**
+ * Silent ranges from ffmpeg's silencedetect log. silence_start can be slightly negative at the very start
+ * (clamped to 0), and a silence that runs to the end of the file has no silence_end: it's closed at
+ * `duration`, or at the input duration / last progress time ffmpeg printed.
+ */
+export function parseSilences(stderr: string, duration?: number): { start: number; end: number }[] {
   const out: { start: number; end: number }[] = [];
   let cur: number | null = null;
-  for (const line of stderr.split("\n")) {
-    const s = line.match(/silence_start: ([\d.]+)/);
-    const e = line.match(/silence_end: ([\d.]+)/);
-    if (s) cur = parseFloat(s[1]);
+  // progress lines end in \r, so split on every kind of line ending
+  for (const line of stderr.split(/\r\n|\r|\n/)) {
+    const s = line.match(/silence_start: (-?[\d.]+)/);
+    const e = line.match(/silence_end: (-?[\d.]+)/);
+    if (s) cur = Math.max(0, parseFloat(s[1]));
     if (e && cur != null) {
-      out.push({ start: +cur.toFixed(2), end: +parseFloat(e[1]).toFixed(2) });
+      const end = Math.max(0, parseFloat(e[1]));
+      if (end > cur) out.push({ start: +cur.toFixed(2), end: +end.toFixed(2) });
       cur = null;
     }
+  }
+  if (cur != null) {
+    let end = duration;
+    if (end == null) {
+      const d = stderr.match(/Duration: (\d+):(\d+):([\d.]+)/);
+      const times = [...stderr.matchAll(/time=(\d+):(\d+):([\d.]+)/g)];
+      const last = times[times.length - 1];
+      end = d ? hms(d[1], d[2], d[3]) : last ? hms(last[1], last[2], last[3]) : undefined;
+    }
+    if (end != null && end > cur) out.push({ start: +cur.toFixed(2), end: +end.toFixed(2) });
   }
   return out;
 }
 
 export async function detectScenes(file: string, threshold = 0.25): Promise<number[]> {
   const { stderr } = await run("ffmpeg", ["-v", "info", "-i", file, "-an", "-vf", `scale=320:-2,select='gt(scene,${threshold})',showinfo`, "-f", "null", "-"]);
-  return [...stderr.matchAll(/pts_time:([\d.]+)/g)].map((m) => +parseFloat(m[1]).toFixed(2));
+  return parseScenes(stderr);
+}
+
+/** Scene-change times from ffmpeg's showinfo log (one pts_time per selected frame). */
+export function parseScenes(stderr: string): number[] {
+  return [...stderr.matchAll(/pts_time:\s*(-?[\d.]+)/g)].map((m) => +Math.max(0, parseFloat(m[1])).toFixed(2)).filter((t) => isFinite(t));
 }
 
 /** Real duration, even for MediaRecorder WebM files whose header has none: read the last packet time. */
@@ -102,15 +130,20 @@ export async function mediaDuration(file: string): Promise<number> {
   const { duration } = await probe(file);
   if (duration > 1) return duration;
   const { stdout } = await run("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", file]);
-  const times = stdout.toString().trim().split("\n").map(Number).filter((x) => isFinite(x));
-  return times.length ? Math.max(...times) : 0;
+  // A loop, not Math.max(...times): spreading one argument per packet overflows the stack on long recordings.
+  let max = 0;
+  for (const line of stdout.toString().split("\n")) {
+    const t = Number(line);
+    if (line.trim() && isFinite(t) && t > max) max = t;
+  }
+  return max;
 }
 
 /**
  * Broadcast-style voice chain: rumble/noise cleanup, tone shaping, de-essing, smooth compression.
  * Loudness is set afterwards by a two-pass loudnorm on the full mix.
  */
-function voiceChain(volume: number, enhance: boolean): string[] {
+export function voiceChain(volume: number, enhance: boolean): string[] {
   const v: string[] = ["pan=mono|c0=0.5*FL+0.5*FR"];
   if (volume !== 1) v.push(`volume=${volume.toFixed(2)}`);
   if (enhance) {
@@ -130,8 +163,25 @@ function voiceChain(volume: number, enhance: boolean): string[] {
 /** Two-pass EBU R128 loudness: measure, then normalize linearly to the exact target. */
 async function measureLoudness(args: string[], filter: string): Promise<Record<string, string> | null> {
   const { stderr } = await run("ffmpeg", [...args, "-filter_complex", `${filter},loudnorm=I=-14:TP=-1:LRA=9:print_format=json[o]`, "-map", "[o]", "-f", "null", "-"]);
-  const m = stderr.match(/\{[\s\S]*?"input_i"[\s\S]*?\}/);
-  return m ? JSON.parse(m[0]) : null;
+  return parseLoudnorm(stderr);
+}
+
+/**
+ * The JSON block loudnorm prints at the end of the log. Other log lines can contain braces, so take the
+ * object around the last "input_i", and fall back to single-pass loudnorm (null) if it doesn't parse.
+ */
+export function parseLoudnorm(stderr: string): Record<string, string> | null {
+  const key = stderr.lastIndexOf('"input_i"');
+  if (key < 0) return null;
+  const start = stderr.lastIndexOf("{", key);
+  const end = stderr.indexOf("}", key);
+  if (start < 0 || end < 0) return null;
+  try {
+    const j = JSON.parse(stderr.slice(start, end + 1));
+    return j && typeof j === "object" ? j : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function encodeFinal(
@@ -152,9 +202,11 @@ export async function encodeFinal(
   if (opts.music) {
     inputs.push("-i", opts.music.file(duration + 4));
     const d = Math.max(1, duration);
+    // short videos get a shorter fade so it never starts before 0
+    const fadeOut = Math.min(3, d / 2);
     mix = [
       `[0:a]aresample=48000,${voice.join(",")},asplit=2[vo][sc]`,
-      `[1:a]aresample=48000,volume=${opts.music.level.toFixed(1)}dB,afade=t=in:d=2.5,afade=t=out:st=${(d - 3).toFixed(2)}:d=3,atrim=0:${d.toFixed(2)}[mu]`,
+      `[1:a]aresample=48000,volume=${opts.music.level.toFixed(1)}dB,afade=t=in:d=2.5,afade=t=out:st=${Math.max(0, d - fadeOut).toFixed(2)}:d=${fadeOut.toFixed(2)},atrim=0:${d.toFixed(2)}[mu]`,
       // duck the bed ~10 dB under speech; slow release so it swells back gently between sentences
       `[mu][sc]sidechaincompress=threshold=0.02:ratio=8:attack=25:release=550:knee=3:makeup=1[duck]`,
       `[vo]pan=stereo|c0=c0|c1=c0[vs]`,

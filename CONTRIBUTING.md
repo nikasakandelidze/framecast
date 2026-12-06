@@ -37,21 +37,24 @@ Read [docs/architecture.md](docs/architecture.md) for a tour of the code. In sho
 | `src/` | React app: recorder, editor, timeline, renderer, exporter |
 | `server/` | Express server, project store, ffmpeg helpers, MCP tools, macOS Swift helpers (`prompter/`, `window-helper.swift`) |
 | `shared/` | Types and helpers used by both |
-| `scripts/` | MCP test scripts |
+| `scripts/` | Test runner and MCP test scripts |
+| `test/` | Unit and integration tests (`node:test`), mirroring the source folders |
 | `docs/` | Documentation and screenshots |
 
 ## Before you open a pull request
 
-1. **Type-check and build:**
+1. **Run the checks** (the same ones CI runs):
 
    ```bash
-   npm run typecheck
-   npm run build
-   npm run test:mcp
+   npm run check
    ```
 
-2. **Try it in the browser.** Record a short clip, make the kind of edit your change touches, and export it.
-3. **If you changed MCP tools,** exercise them against a project:
+   That's `typecheck`, `test` (unit tests), `build` and `test:mcp` (end-to-end MCP check) in one go. While working, `npm test -- <name>` runs only the test files whose path contains `<name>`.
+
+2. **Add or update tests.** A bug fix comes with a test that fails without it. New logic in `shared/`, `src/render.ts` or `server/` gets unit tests in `test/` (see [Tests](#tests)); a new or changed MCP tool gets checks in `scripts/mcp-check.ts`.
+
+3. **Try it in the browser.** Record a short clip, make the kind of edit your change touches, and export it.
+4. **If you changed MCP tools,** exercise them against a project:
 
    ```bash
    npm run mcp:call -- list_projects '{}'
@@ -59,7 +62,17 @@ Read [docs/architecture.md](docs/architecture.md) for a tour of the code. In sho
    ```
 
    Then update the tool table in [docs/mcp.md](docs/mcp.md) and, if the workflow changed, the `INSTRUCTIONS` in `server/tools.ts`.
-4. **Update the docs** for any user-visible change, and add a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md).
+5. **Update the docs** for any user-visible change, and add a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md).
+
+## Tests
+
+Tests use Node's built-in runner (`node:test` and `node:assert/strict`) through `tsx`, so there's nothing extra to install.
+
+- Put a test next to its subject's path: `test/shared/…` for `shared/`, `test/render/…` for `src/render.ts`, `test/server/…` for `server/`. Name files `*.test.ts`.
+- Test pure functions directly. If logic you need to test lives inside a React component or a canvas call, move the math into a pure function first (that's how `planSegments`, `safeCrop` and the zoom and layout math became testable).
+- Server modules read `DATA_DIR` and `ASSETS_DIR` when they're imported. Set both to a fresh temporary folder before a dynamic `import()`; every test file runs in its own process, so this doesn't leak.
+- Tests that need ffmpeg skip themselves when it isn't installed. CI installs it, so they always run there.
+- Never read or write the real `data/` folder from a test.
 
 ## Code style
 

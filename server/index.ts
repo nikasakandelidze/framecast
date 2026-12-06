@@ -1,7 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import fs from "node:fs";
 import path from "node:path";
-import { pipeline } from "node:stream/promises";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { defaultEdit, uid, type EditState } from "../shared/types.js";
 import {
@@ -27,7 +26,8 @@ import { detectSilences, encodeFinal, probe, remux, run } from "./ffmpeg.js";
 import { buildMcpServer } from "./tools.js";
 import { generateMusic } from "./music.js";
 import { listUploads } from "./uploads.js";
-import { importVideo, MAX_IMPORT_BYTES, VIDEO_EXT } from "./importer.js";
+import { importVideo, MAX_IMPORT_BYTES, normalizeVideoExt } from "./importer.js";
+import { allowedHosts, checkRequest, writeBody } from "./http.js";
 import { registerWindowRoutes } from "./windows.js";
 import { registerPrompterRoutes } from "./prompter.js";
 
@@ -38,24 +38,19 @@ const PROD = process.env.NODE_ENV === "production";
 const WEB_URL = PROD ? `http://localhost:${PORT}` : `http://localhost:${process.env.WEB_PORT ?? 5173}`;
 const app = express();
 
-// Only answer requests addressed to this machine (blocks DNS rebinding) and, when a browser sends an
-// Origin, only from a local page (blocks other websites posting to the API or MCP endpoint).
-const ALLOWED_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", ...(process.env.ALLOWED_HOSTS?.split(",").map((h) => h.trim().toLowerCase()) ?? [])]);
-const hostname = (hostPort: string) => hostPort.replace(/:\d+$/, "").toLowerCase();
+// Host / Origin checks against DNS rebinding and cross-site requests; see checkRequest in http.ts.
+const ALLOWED_HOSTS = allowedHosts();
 app.use((req, res, next) => {
-  const host = hostname(req.headers.host ?? "");
-  if (!ALLOWED_HOSTS.has(host)) return res.status(403).json({ error: `Host "${host}" not allowed. Add it to ALLOWED_HOSTS to permit it.` });
-  const origin = req.headers.origin;
-  // "null" comes from sandboxed iframes and file:// pages, which any website can create: allow it for reads only.
-  if (origin && (origin !== "null" || (req.method !== "GET" && req.method !== "HEAD"))) {
-    let ok = false;
-    try {
-      ok = ALLOWED_HOSTS.has(hostname(new URL(origin).host));
-    } catch {}
-    if (!ok) return res.status(403).json({ error: `Origin "${origin}" not allowed.` });
-  }
+  const error = checkRequest({ host: req.headers.host, origin: req.headers.origin, method: req.method }, ALLOWED_HOSTS);
+  if (error) return res.status(403).json({ error });
   next();
 });
+
+// Upload limits. Bodies are counted as they stream in (see writeBody), so chunked uploads can't skip them.
+const MAX_TRACK_BYTES = 8 * 1024 ** 3;
+const MAX_EXPORT_BYTES = 8 * 1024 ** 3;
+const MAX_IMAGE_BYTES = 40 * 1024 * 1024;
+const AUDIO_INPUTS = ["screen", "camera", "none"] as const;
 
 // ---------- live clients (SSE) ----------
 interface Client {
@@ -66,6 +61,8 @@ interface Client {
 const clients = new Map<string, Client>();
 
 function send(res: Response, ev: unknown) {
+  // requestExport ends unresponsive streams; writing to one afterwards would throw
+  if (res.writableEnded) return;
   res.write(`data: ${JSON.stringify(ev)}\n\n`);
 }
 
@@ -80,11 +77,17 @@ app.get("/api/events", (req, res) => {
   res.write("event: ping\ndata: {}\n\n");
   clients.set(id, { id, res, projectId: req.query.projectId ? String(req.query.projectId) : undefined });
   // Real events (not SSE comments) so the browser can detect a dead stream and reconnect.
-  const ping = setInterval(() => res.write("event: ping\ndata: {}\n\n"), 10000);
-  req.on("close", () => {
+  const ping = setInterval(() => {
+    if (!res.writableEnded) res.write("event: ping\ndata: {}\n\n");
+  }, 10000);
+  const stop = () => {
     clearInterval(ping);
-    clients.delete(id);
-  });
+    // A tab that reconnects reuses its clientId, and the old socket's close can arrive after the new one
+    // registered: only remove the entry if it's still this connection.
+    if (clients.get(id)?.res === res) clients.delete(id);
+  };
+  req.on("close", stop);
+  res.on("finish", stop);
 });
 
 app.post("/api/clients/:id/focus", express.json(), (req, res) => {
@@ -124,7 +127,7 @@ async function requestExport(projectId: string, options: ExportOptions) {
     if (await acked) return { ok: true, message: `Export started in the user's editor (${options.height}p, ${options.fps}fps). It renders in real time (about as long as the video); poll get_project for status.` };
     // Didn't answer: the connection is dead, or the tab can't export right now (e.g. it's recording).
     // Closing the stream drops a dead one; a live tab reconnects on its own and keeps getting live edits.
-    clients.delete(target.id);
+    if (clients.get(target.id) === target) clients.delete(target.id);
     target.res.end();
   }
   if (candidates.length)
@@ -164,6 +167,8 @@ api.post(
   "/projects",
   wrap((req, res) => {
     const b = req.body ?? {};
+    // audioIn names a file on disk (`${audioIn}.webm`), so only the known values are accepted
+    if (b.audioIn != null && !AUDIO_INPUTS.includes(b.audioIn)) throw new HttpError(400, `audioIn must be one of ${AUDIO_INPUTS.join(", ")}.`);
     const edit: EditState = defaultEdit(0, b.style, b.camera, b.layout);
     const p = createProject({
       name: b.name || `Recording ${new Date().toLocaleString()}`,
@@ -187,15 +192,16 @@ api.post(
 api.post(
   "/import",
   wrap(async (req, res) => {
-    const ext = String(req.query.ext ?? "").toLowerCase();
-    if (!VIDEO_EXT.test(`x${ext}`)) throw new HttpError(400, "Video must be a .mp4, .mov, .m4v, .webm or .mkv file.");
-    if (Number(req.headers["content-length"]) > MAX_IMPORT_BYTES) throw new HttpError(413, "Video too large (max 8 GB).");
+    const ext = normalizeVideoExt(req.query.ext);
+    if (!ext) throw new HttpError(400, "Video must be a .mp4, .mov, .m4v, .webm or .mkv file.");
     const p = await importVideo({
       name: String(req.query.name ?? "Imported video"),
       ext,
-      fill: (dest) => pipeline(req, fs.createWriteStream(dest)),
+      fill: async (dest) => {
+        await writeBody(req, dest, MAX_IMPORT_BYTES, "Video");
+      },
     }).catch((e) => {
-      throw new HttpError(400, `Couldn't import that video: ${e.message}`);
+      throw e instanceof HttpError ? e : new HttpError(400, `Couldn't import that video: ${e.message}`);
     });
     res.json(p);
   }),
@@ -230,9 +236,12 @@ api.put(
     getProject(id);
     const dir = projectDir(id);
     const raw = path.join(dir, `${kind}.raw.webm`);
-    await pipeline(req, fs.createWriteStream(raw));
-    await remux(raw, path.join(dir, `${kind}.webm`));
-    fs.rmSync(raw, { force: true });
+    await writeBody(req, raw, MAX_TRACK_BYTES, "Recording");
+    try {
+      await remux(raw, path.join(dir, `${kind}.webm`));
+    } finally {
+      fs.rmSync(raw, { force: true });
+    }
     res.json({ ok: true });
   }),
 );
@@ -324,10 +333,12 @@ api.put(
     const p = getProject(id);
     const x = p.exports.find((e) => e.id === xid);
     if (!x) throw new HttpError(404, "export not found");
+    const fps = req.query.fps == null ? 30 : Number(req.query.fps);
+    if (fps !== 30 && fps !== 60) throw new HttpError(400, "fps must be 30 or 60.");
     const dir = path.join(projectDir(id), "exports");
     fs.mkdirSync(dir, { recursive: true });
     const tmp = path.join(dir, `${xid}.render.webm`);
-    await pipeline(req, fs.createWriteStream(tmp));
+    await writeBody(req, tmp, MAX_EXPORT_BYTES, "Export");
     setExport(id, xid, { status: "encoding" });
     res.json({ ok: true });
     try {
@@ -345,16 +356,17 @@ api.put(
         music = { file, level: p.edit.audio.music.level };
       }
       await encodeFinal(tmp, path.join(dir, x.file), {
-        fps: Number(req.query.fps ?? 30),
+        fps,
         enhance: p.edit.audio.enhance,
         volume: p.edit.audio.volume,
         music,
       });
-      fs.rmSync(tmp, { force: true });
       setExport(id, xid, { status: "done", path: path.join(dir, x.file) });
     } catch (e: any) {
       console.error(e);
       setExport(id, xid, { status: "error", error: String(e.message).slice(0, 500) });
+    } finally {
+      fs.rmSync(tmp, { force: true });
     }
   }),
 );
@@ -418,12 +430,7 @@ api.post(
     const ext = IMAGE_TYPES[String(req.headers["content-type"] ?? "").split(";")[0]];
     if (!ext) throw new HttpError(400, "Upload a JPEG, PNG, WebP, GIF or AVIF image");
     const file = `${uid("img_")}.${ext}`;
-    let size = 0;
-    req.on("data", (c: Buffer) => {
-      size += c.length;
-      if (size > 40 * 1024 * 1024) req.destroy(new Error("Image too large (max 40 MB)"));
-    });
-    await pipeline(req, fs.createWriteStream(path.join(ASSETS_DIR, file)));
+    await writeBody(req, path.join(ASSETS_DIR, file), MAX_IMAGE_BYTES, "Image");
     res.json({ url: `/uploads/${file}` });
   }),
 );
@@ -456,8 +463,11 @@ if (PROD && fs.existsSync(dist)) {
   app.get("*", (_req, res) => res.sendFile(path.join(dist, "index.html")));
 }
 
-app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   const status = err instanceof HttpError ? err.status : 500;
+  // An upload rejected part-way still has body bytes in flight: close the connection after replying
+  // rather than reading the rest of a possibly huge body.
+  if (!req.complete) res.setHeader("Connection", "close");
   if (status === 500) console.error(err);
   res.status(status).json({ error: err.message ?? "error" });
 });

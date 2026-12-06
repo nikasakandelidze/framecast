@@ -112,7 +112,9 @@ Other agents can read the same `SKILL.md` files as instructions.
 
 ## Tool reference
 
-All tools take `project_id` (a project id or its exact name) unless noted. Times are in source seconds. Invalid input (an unknown id, a range that ends before it starts or begins past the end of the recording, a focus point outside 0–1) comes back as a tool error that says what to fix, and changes nothing.
+All tools take `project_id` (a project id or its exact name) unless noted. Times are in source seconds. Invalid input (an unknown id, a range that ends before it starts or begins past the end of the recording, a focus point outside 0–1) comes back as a tool error that says what's wrong and how to fix it, and changes nothing. Batches are all-or-nothing: if one item is invalid, none are added.
+
+Tools that add items return only the items that call created (with their ids, and the first line of the reply names them), so you can refer to them next. Tools that update one item return that item.
 
 ### Look
 
@@ -130,32 +132,32 @@ All tools take `project_id` (a project id or its exact name) unless noted. Times
 
 | Tool | What it does |
 |---|---|
-| `add_zooms` | Add zooms: `start`, `end`, `x`, `y`, optional `scale` (1.1–4, default 1.8), `to_x`/`to_y` to pan, `easing` (`smooth`, `snappy`, `linear`). |
-| `update_zoom` | Change one zoom by `zoom_id`. |
-| `add_cuts` | Remove ranges (`cuts: [{ start, end }]`). Overlapping cuts are merged. |
-| `set_trim` | Set the in and out points (`start`, `end`; an end past the recording is clamped). |
-| `set_layout_segments` | Layout per range (`pip` = bubble, `screen`, `camera`, `split`) and an optional `default_mode`. |
-| `add_texts` | Text overlays with style `title`, `lower-third`, `caption` or `badge`, plus optional `subtitle`. |
+| `add_zooms` | Add zooms: `start`, `end`, `x`, `y`, optional `scale` (1.1–4, default 1.8), `to_x`/`to_y` to pan, `easing` (`smooth`, `snappy`, `linear`). Returns the new zooms. |
+| `update_zoom` | Change one zoom by `zoom_id`; only the fields you pass change (`to_x: null` removes the pan). Returns the zoom. |
+| `add_cuts` | Remove ranges (`cuts: [{ start, end }]`). A range that overlaps or touches an existing cut is merged into it and keeps that cut's id. Returns `{ added, merged, cuts }`: new cut ids, existing cut ids that grew, and the full cut list. |
+| `set_trim` | Set the in and out points (`start`, `end`, at least 0.1 s apart; an end past the recording is clamped). Returns the trim. |
+| `set_layout_segments` | Layout per range (`pip` = bubble, `screen`, `camera`, `split`) and an optional `default_mode`. Returns the new segments. |
+| `add_texts` | Text overlays with style `title`, `lower-third`, `caption` or `badge`, plus optional `subtitle`. Returns the new overlays. |
 | `remove_items` | Remove zooms, cuts, layouts, texts or notes by id. Reports ids it couldn't find. |
-| `clear` | Remove all items of the given `kinds`. |
-| `undo` / `redo` | Undo or redo the last edit, yours or the user's. |
+| `clear` | Remove all items of the given `kinds` (`zooms`, `cuts`, `layouts`, `texts`, `notes`). |
+| `undo` / `redo` | Undo or redo the last edit, yours or the user's. An error if there is nothing to undo or redo (history is kept in memory and resets when the app restarts). |
 
 ### Style
 
 | Tool | What it does |
 |---|---|
-| `set_style` | `aspect`, `background_preset`, `background_colors` (1 = solid, 2–3 = gradient), `background_angle`, `background_image` (an uploaded `/uploads/...` URL or a local image path), `background_blur`, `background_dim`, `padding`, `radius`, `shadow`. |
+| `set_style` | `aspect`, `background_preset` (`aurora`, `sunset`, `ocean`, `midnight`, `peach`, `forest`, `candy`, `graphite`, `snow`, `lime`), `background_colors` (1–3 hex colors like `#1e3c72`: 1 = solid, 2–3 = gradient), `background_angle`, `background_image` (an uploaded `/uploads/...` URL, or a local image path that gets imported into the library; nothing is imported if the call fails), `background_blur`, `background_dim`, `padding`, `radius`, `shadow`. Returns the resulting style. |
 | `list_background_images` | Wallpapers the user has uploaded. |
 | `set_crop` | Crop the screen recording (`x`, `y`, `w`, `h`, normalized 0–1; the crop must fit inside the frame), or `clear: true`. |
 | `set_camera` | Camera bubble: visibility, shape, size, corner, mirroring, border. |
-| `set_audio` | `enhance` (studio sound), `volume` (0–2), `music` (on/off), `music_level` (dBFS, −40 to −10, default −26). |
+| `set_audio` | `enhance` (studio sound), `volume` (0–2), `music` (on/off), `music_level` (dBFS, −40 to −10, default −26). Only `music` turns the music bed on or off; `music_level` on its own just sets the level. |
 
 ### Notes
 
 | Tool | What it does |
 |---|---|
-| `add_notes` | Leave private, timestamped notes for the user (`notes: [{ time, text }]`). Never rendered. |
-| `update_note` | Edit a note or mark it `done`. |
+| `add_notes` | Leave private, timestamped notes for the user (`notes: [{ time, text }]`; `time` must be inside the recording, `text` can't be blank). Never rendered. Returns the new notes. |
+| `update_note` | Edit a note's `text` (not blank) or `time`, or mark it `done`. Returns the note. |
 
 ### Export
 
@@ -173,12 +175,13 @@ Check the whole MCP setup (no recordings or running app needed):
 npm run test:mcp
 ```
 
-It starts a throwaway server with an empty temporary data folder, then checks the HTTP endpoint, every editing tool (including input validation), the stdio bridge (with the app up and down), and the host/origin protection. If `ffmpeg` and `ffprobe` are installed it also generates a short test recording and checks `get_frames`, `get_storyboard`, `detect_scene_changes` and `detect_silences`; otherwise those checks are skipped. CI runs it on every pull request.
+It starts a throwaway server with an empty temporary data folder, then checks the HTTP endpoint, every editing tool, the stdio bridge (with the app up and down), and the host/origin protection. After each edit it reads the project back and checks the exact fields changed; each rejected call must explain itself and leave the project unchanged. It fails if the server doesn't start, and gives up after 3 minutes. If `ffmpeg` and `ffprobe` are installed it also generates a short test recording and checks `get_frames`, `get_storyboard`, `detect_scene_changes` and `detect_silences`; otherwise those checks are skipped. CI runs it on every pull request.
 
 With the app running:
 
 ```bash
-# list every tool and run a few against a project (this edits the project; undo in the editor afterwards)
+# list every tool and run a few against a project (this edits the project; undo in the editor afterwards).
+# Times are picked as fractions of the recording, so short clips work. Exits non-zero if a call misbehaves.
 npm run mcp:smoke -- <project_id>
 
 # call one tool
@@ -186,7 +189,7 @@ npm run mcp:call -- list_projects '{}'
 npm run mcp:call -- get_storyboard '{"project_id":"<id>","count":8}'
 ```
 
-Both scripts honor `FRAMECAST_URL` (default `http://127.0.0.1:4317/mcp`).
+`mcp:call` exits non-zero when the tool returns an error. Both scripts honor `FRAMECAST_URL` (default `http://127.0.0.1:4317/mcp`).
 
 You can also use the official inspector:
 

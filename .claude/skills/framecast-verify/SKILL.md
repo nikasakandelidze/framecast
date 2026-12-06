@@ -1,6 +1,6 @@
 ---
 name: framecast-verify
-description: Pre-PR verification checklist for Framecast code changes - typecheck, build, the MCP end-to-end check, and a browser check of the editor with the dev server. Use before committing or opening a pull request in the Framecast repo, or when asked to verify, test or check a change.
+description: Pre-PR verification checklist for Framecast code changes - typecheck, unit tests, build, the MCP end-to-end check, and a browser check of the editor with the dev server. Use before committing or opening a pull request in the Framecast repo, or when asked to verify, test or check a change.
 ---
 
 # Verify a Framecast change
@@ -10,10 +10,10 @@ Run these in order and stop at the first failure. Fix it, then start over from t
 ## 1. Static checks (what CI runs)
 
 ```bash
-npm run typecheck
-npm run build
-npm run test:mcp
+npm run check
 ```
+
+That runs `typecheck`, `test`, `build` and `test:mcp` in order and stops at the first failure. A bug fix should include a test in `test/` that fails without it; run just that file with `npm test -- <name>`.
 
 `test:mcp` starts its own server on a spare port with an empty data folder, so it doesn't need (or touch) a running app or real recordings. If ffmpeg isn't installed it skips the media checks and says so. Mention that in your report rather than calling it a pass.
 

@@ -8,3 +8,5 @@ await c.connect(new StreamableHTTPClientTransport(new URL(process.env.FRAMECAST_
 const r: any = await c.callTool({ name: tool, arguments: JSON.parse(args) });
 for (const x of r.content) console.log(x.type === "text" ? x.text : `[${x.type} ${x.mimeType}]`);
 await c.close();
+// Non-zero on a tool error, so the script works in shell pipelines and CI.
+process.exit(r.isError ? 1 : 0);

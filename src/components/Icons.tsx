@@ -53,14 +53,10 @@ export const IconLock = make(<><rect x="4" y="11" width="16" height="10" rx="2" 
 export const IconRestore = make(<><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></>);
 export const IconFlag = make(<><path d="M4 22V4" /><path d="M4 4h13l-2 4 2 4H4" /></>);
 export const IconTarget = make(<><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="2" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></>);
-export const IconChevronDown = make(<path d="m6 9 6 6 6-6" />);
 export const IconChevronRight = make(<path d="m9 6 6 6-6 6" />);
 export const IconSend = make(<><path d="M22 2 11 13" /><path d="m22 2-7 20-4-9-9-4 20-7Z" /></>);
 export const IconFilm = make(<><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4M3 12h18" /></>);
 export const IconMinus = make(<path d="M5 12h14" />);
-export const IconCrop = make(<><path d="M6 2v14a2 2 0 0 0 2 2h14" /><path d="M18 22V8a2 2 0 0 0-2-2H2" /></>);
-export const IconMove = make(<><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20" /></>);
-export const IconMarkIn = make(<><path d="M8 4v16" /><path d="M8 4h5M8 20h5" /><path d="m14 12 5-4v8Z" /></>);
 export const IconVideo = make(<><rect x="2" y="6" width="14" height="12" rx="2" /><path d="m16 10 6-3v10l-6-3" /></>);
 export const IconSpinner = ({ size = 16 }: { size?: number }) => (
   <svg className="icon spin" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden>

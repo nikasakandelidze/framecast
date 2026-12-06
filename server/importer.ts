@@ -3,9 +3,23 @@ import path from "node:path";
 import type { Project } from "../shared/types.js";
 import { createProject, deleteProject, getProject, projectDir, saveProject } from "./store.js";
 import { probe, run } from "./ffmpeg.js";
+import { formatBytes } from "./http.js";
 
-export const VIDEO_EXT = /\.(mp4|mov|m4v|webm|mkv)$/i;
-export const MAX_IMPORT_BYTES = 8 * 1024 ** 3;
+const VIDEO_EXTS = ["mp4", "mov", "m4v", "webm", "mkv"];
+export const VIDEO_EXT = new RegExp(`\\.(${VIDEO_EXTS.join("|")})$`, "i");
+const EXACT_VIDEO_EXT = new RegExp(`^\\.(${VIDEO_EXTS.join("|")})$`);
+// FRAMECAST_MAX_IMPORT_BYTES exists so tests can exercise the limit without sending 8 GB.
+export const MAX_IMPORT_BYTES = Number(process.env.FRAMECAST_MAX_IMPORT_BYTES) || 8 * 1024 ** 3;
+
+/**
+ * The extension becomes part of a file path (`source${ext}`), so it must be exactly a dot and a known
+ * video extension: anything with a slash or `..` in it could write outside the project folder.
+ * Returns the lowercased extension, or null if it isn't one.
+ */
+export function normalizeVideoExt(ext: unknown): string | null {
+  const e = String(ext ?? "").toLowerCase();
+  return EXACT_VIDEO_EXT.test(e) ? e : null;
+}
 
 /**
  * The editor, renderer and every MCP tool read `screen.webm`, so an imported file becomes one.
@@ -36,8 +50,8 @@ async function toWebm(input: string, output: string, hasAudio: boolean) {
  * library until the conversion finishes; on failure it's removed again.
  */
 export async function importVideo(opts: { name: string; ext: string; fill: (dest: string) => Promise<void> }): Promise<Project> {
-  const ext = opts.ext.toLowerCase();
-  if (!VIDEO_EXT.test(`x${ext}`)) throw new Error("Video must be a .mp4, .mov, .m4v, .webm or .mkv file.");
+  const ext = normalizeVideoExt(opts.ext);
+  if (!ext) throw new Error("Video must be a .mp4, .mov, .m4v, .webm or .mkv file.");
   const p = createProject({ name: opts.name.slice(0, 120) || "Imported video", hasScreen: true, hasCamera: false, audioIn: "none" });
   const dir = projectDir(p.id);
   const src = path.join(dir, `source${ext}`);
@@ -71,7 +85,7 @@ export function importLocalVideo(file: string, name?: string): Promise<Project> 
   if (!fs.existsSync(abs)) throw new Error(`No file at ${abs}. Pass an absolute path.`);
   const st = fs.statSync(abs);
   if (!st.isFile()) throw new Error(`${abs} is not a file.`);
-  if (st.size > MAX_IMPORT_BYTES) throw new Error("Video too large (max 8 GB).");
+  if (st.size > MAX_IMPORT_BYTES) throw new Error(`Video too large (max ${formatBytes(MAX_IMPORT_BYTES)}).`);
   return importVideo({
     name: name ?? path.basename(abs, path.extname(abs)),
     ext: path.extname(abs),

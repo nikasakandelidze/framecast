@@ -42,7 +42,6 @@ export const api = {
   failExport: (id: string, xid: string, error: string) => fetch(`/api/projects/${id}/exports/${xid}/fail`, json("POST", { error })),
   uploads: () => fetch("/api/uploads").then((r) => j<{ url: string; file: string }[]>(r)),
   uploadImage: (file: File) => fetch("/api/uploads", { method: "POST", headers: { "Content-Type": file.type }, body: file }).then((r) => j<{ url: string }>(r)),
-  deleteUpload: (file: string) => fetch(`/api/uploads/${encodeURIComponent(file)}`, { method: "DELETE" }).then((r) => j(r)),
   importVideo: (file: File) => {
     const dot = file.name.lastIndexOf(".");
     const ext = dot >= 0 ? file.name.slice(dot) : "";

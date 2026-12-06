@@ -12,7 +12,8 @@
 
 ## Checklist
 
-- [ ] `npm run typecheck`, `npm run build` and `npm run test:mcp` pass
+- [ ] `npm run check` passes (typecheck, unit tests, build, MCP check)
+- [ ] Added or updated tests (a bug fix has a test that fails without it)
 - [ ] Tried the change in the browser
 - [ ] Updated the docs for user-visible changes
 - [ ] Added a line to `CHANGELOG.md` under "Unreleased"
