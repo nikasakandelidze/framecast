@@ -42,13 +42,15 @@ function startTicker(fps: number, cb: () => void): () => void {
   // whenever the page isn't actually painted (occluded window, hidden pane), even when
   // document.hidden is false; worker timers keep their rate.
   let stopped = false;
-  const worker = new Worker(URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), 4);`], { type: "text/javascript" })));
+  const url = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), 4);`], { type: "text/javascript" }));
+  const worker = new Worker(url);
   worker.onmessage = () => {
     if (!stopped) cb();
   };
   return () => {
     stopped = true;
     worker.terminate();
+    URL.revokeObjectURL(url);
   };
 }
 
@@ -230,6 +232,7 @@ export async function exportVideo(
     const stopped = new Promise<void>((r) => (rec.onstop = () => r()));
 
     const segs = planSegments(edit, project.duration);
+    if (!segs.length) throw new Error("Nothing to export: the trims and cuts remove the whole video.");
     const total = outputDuration(edit);
     const FADE = 0.015;
     const PREROLL = 0.4;
@@ -363,7 +366,7 @@ export async function exportVideo(
     onProgress("Encoding MP4", 1);
     return xid;
   } catch (e: any) {
-    await api.failExport(project.id, xid, e.message ?? String(e));
+    await api.failExport(project.id, xid, e.message ?? String(e)).catch(() => {});
     throw e;
   } finally {
     videos.forEach((v) => {

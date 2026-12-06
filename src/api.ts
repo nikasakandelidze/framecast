@@ -42,8 +42,8 @@ export const api = {
   failExport: (id: string, xid: string, error: string) => fetch(`/api/projects/${id}/exports/${xid}/fail`, json("POST", { error })),
   uploads: () => fetch("/api/uploads").then((r) => j<{ url: string; file: string }[]>(r)),
   uploadImage: (file: File) => fetch("/api/uploads", { method: "POST", headers: { "Content-Type": file.type }, body: file }).then((r) => j<{ url: string }>(r)),
-  deleteUpload: (file: string) => fetch(`/api/uploads/${file}`, { method: "DELETE" }).then((r) => j(r)),
-  info: () => fetch("/api/info").then((r) => j<{ mcpUrl: string; cwd: string; stdioScript: string; dataDir: string }>(r)),
+  deleteUpload: (file: string) => fetch(`/api/uploads/${encodeURIComponent(file)}`, { method: "DELETE" }).then((r) => j(r)),
+  info: () => fetch("/api/info").then((r) => j<{ mcpUrl: string; cwd: string; stdioScript: string; dataDir: string; nodePath: string; tsxCli: string }>(r)),
   focus: (projectId?: string) => fetch(`/api/clients/${clientId}/focus`, json("POST", { projectId })).catch(() => {}),
 };
 

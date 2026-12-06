@@ -1,0 +1,66 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for taking the time to report this! Please check the [troubleshooting guide](https://github.com/nikasakandelidze/framecast/blob/main/docs/troubleshooting.md) first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start a Screen + Camera recording
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Recording
+        - Editor / preview
+        - Export
+        - Claude / MCP
+        - Install / startup
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and version
+      placeholder: macOS 15.2
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: Chrome 131
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Node and ffmpeg versions
+      description: Output of `node -v` and the first line of `ffmpeg -version`
+  - type: input
+    id: client
+    attributes:
+      label: MCP client (if relevant)
+      placeholder: Claude Code 2.x / Claude Desktop
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Terminal output from `npm run dev` and any errors from the browser console.
+      render: shell

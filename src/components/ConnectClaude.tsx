@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { copyText } from "../../shared/types";
 
 function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false);
@@ -8,11 +9,14 @@ function Copy({ text }: { text: string }) {
       <pre>{text}</pre>
       <button
         className="small"
-        onClick={() => {
-          navigator.clipboard.writeText(text);
-          setDone(true);
-          setTimeout(() => setDone(false), 1200);
-        }}
+        onClick={() =>
+          copyText(text)
+            .then(() => {
+              setDone(true);
+              setTimeout(() => setDone(false), 1200);
+            })
+            .catch(() => {})
+        }
       >
         {done ? "Copied" : "Copy"}
       </button>
@@ -21,13 +25,14 @@ function Copy({ text }: { text: string }) {
 }
 
 export function ConnectClaude({ compact }: { compact?: boolean }) {
-  const [info, setInfo] = useState<{ mcpUrl: string; cwd: string; stdioScript: string } | null>(null);
+  const [info, setInfo] = useState<{ mcpUrl: string; cwd: string; stdioScript: string; nodePath: string; tsxCli: string } | null>(null);
   useEffect(() => {
     api.info().then(setInfo).catch(() => {});
   }, []);
   if (!info) return null;
   const desktop = JSON.stringify(
-    { mcpServers: { "demo-studio": { command: "npx", args: ["-y", "tsx", info.stdioScript] } } },
+    // Absolute paths: Claude Desktop launches servers with a minimal PATH and an unrelated cwd.
+    { mcpServers: { framecast: { command: info.nodePath, args: [info.tsxCli, info.stdioScript] } } },
     null,
     2,
   );
@@ -40,7 +45,7 @@ export function ConnectClaude({ compact }: { compact?: boolean }) {
       <p className="small">
         <b>Claude Code</b> (run once):
       </p>
-      <Copy text={`claude mcp add --transport http demo-studio ${info.mcpUrl}`} />
+      <Copy text={`claude mcp add --transport http framecast ${info.mcpUrl}`} />
       <p className="small">
         <b>Claude Desktop</b> — add to <code>claude_desktop_config.json</code>:
       </p>
@@ -49,7 +54,7 @@ export function ConnectClaude({ compact }: { compact?: boolean }) {
         <>
           <p className="small">Then try:</p>
           <ul className="small prompts">
-            <li>“Look at my latest Demo Studio recording and add smooth zooms on every important click.”</li>
+            <li>“Look at my latest Framecast recording and add smooth zooms on every important click.”</li>
             <li>“Cut all silences longer than a second and add a title card.”</li>
             <li>“Make it vertical for social, camera full screen for the first 3 seconds, then export.”</li>
           </ul>

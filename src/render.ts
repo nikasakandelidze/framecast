@@ -67,7 +67,7 @@ const BASE: ZoomState = { scale: 1, cx: 0.5, cy: 0.5 };
 const LINK_GAP = 0.6; // zooms closer than this glide into each other instead of zooming out
 
 function holdState(z: Zoom, t: number): ZoomState {
-  const ramp = Math.min(EASE[z.easing ?? "smooth"].ramp, (z.end - z.start) * 0.4);
+  const ramp = Math.max(1e-3, Math.min(EASE[z.easing ?? "smooth"].ramp, (z.end - z.start) * 0.4));
   if (z.toX == null && z.toY == null) return { scale: z.scale, cx: z.x, cy: z.y };
   const span = Math.max(0.01, z.end - z.start - 2 * ramp);
   const q = easeInOutCubic(clamp((t - z.start - ramp) / span));
@@ -88,7 +88,7 @@ export function zoomAt(zooms: Zoom[], t: number): ZoomState {
     const linkedNext = next && next.start - z.end < LINK_GAP && next.start >= z.end - 0.01;
     if (t >= z.start && t <= z.end) {
       const e = EASE[z.easing ?? "smooth"];
-      const ramp = Math.min(e.ramp, (z.end - z.start) * 0.4);
+      const ramp = Math.max(1e-3, Math.min(e.ramp, (z.end - z.start) * 0.4)); // > 0: a zero-length zoom must not divide by zero
       const hold = holdState(z, t);
       const from = linkedPrev ? holdState(prev, prev.end) : BASE;
       const inK = e.fn(clamp((t - z.start) / ramp));
@@ -298,6 +298,16 @@ function drawCover(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, r: Rect, 
   } else ctx.drawImage(v, sx, sy, sw, sh, r.x, r.y, r.w, r.h);
 }
 
+/** The crop kept inside the frame; a missing or degenerate one (zero/negative size, NaN) means the full frame. */
+function safeCrop(c: EditState["crop"]): Rect {
+  if (!c || ![c.x, c.y, c.w, c.h].every(Number.isFinite)) return { x: 0, y: 0, w: 1, h: 1 };
+  const x = clamp(c.x);
+  const y = clamp(c.y);
+  const w = Math.min(c.w, 1 - x);
+  const h = Math.min(c.h, 1 - y);
+  return w > 0.001 && h > 0.001 ? { x, y, w, h } : { x: 0, y: 0, w: 1, h: 1 };
+}
+
 function shadowed(ctx: CanvasRenderingContext2D, r: Rect, radius: number, strength: number, k: number, alpha: number) {
   if (strength <= 0) return;
   ctx.save();
@@ -323,7 +333,9 @@ export function drawFrame(
   const k = Math.min(W, H) / 1080;
   const hasScreen = !!src.screen;
   const hasCam = !!src.camera;
-  const screenAspect = videoReady(src.screen) ? src.screen.videoWidth / src.screen.videoHeight : (opts.screenAspect ?? 16 / 9);
+  const crop = safeCrop(edit.crop);
+  const rawAspect = videoReady(src.screen) ? src.screen.videoWidth / src.screen.videoHeight : (opts.screenAspect ?? 16 / 9);
+  const screenAspect = (rawAspect * crop.w) / crop.h;
   const zs = zoomAt(edit.zooms, t);
   const zoomAmt = clamp((zs.scale - 1) / 0.8);
   const L = layoutAt(edit, t, W, H, screenAspect, hasScreen, hasCam, zoomAmt);
@@ -340,12 +352,15 @@ export function drawFrame(
     ctx.clip();
     const v = src.screen;
     if (videoReady(v)) {
-      const sw = v.videoWidth;
-      const sh = v.videoHeight;
+      // Zoom focus stays in raw-frame coordinates; the zoomed view is kept inside the crop.
+      const cx0 = crop.x * v.videoWidth;
+      const cy0 = crop.y * v.videoHeight;
+      const sw = crop.w * v.videoWidth;
+      const sh = crop.h * v.videoHeight;
       const vw = sw / zs.scale;
       const vh = sh / zs.scale;
-      const sx = clamp(zs.cx * sw - vw / 2, 0, sw - vw);
-      const sy = clamp(zs.cy * sh - vh / 2, 0, sh - vh);
+      const sx = clamp(zs.cx * v.videoWidth - vw / 2, cx0, cx0 + sw - vw);
+      const sy = clamp(zs.cy * v.videoHeight - vh / 2, cy0, cy0 + sh - vh);
       ctx.imageSmoothingQuality = "high";
       ctx.drawImage(v, sx, sy, vw, vh, L.screen.x, L.screen.y, L.screen.w, L.screen.h);
     } else {
