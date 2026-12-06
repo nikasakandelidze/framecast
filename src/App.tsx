@@ -24,7 +24,8 @@ export function App() {
 
   // Claude can ask for an export over MCP; route it to the right editor.
   useEvents((ev) => {
-    if (ev.type === "export-request") {
+    // Never navigate away from the recorder: that would throw away a recording in progress.
+    if (ev.type === "export-request" && !location.hash.startsWith("#/record")) {
       sessionStorage.setItem("pendingExport", JSON.stringify(ev));
       if (!location.hash.startsWith(`#/edit/${ev.projectId}`)) navigate(`#/edit/${ev.projectId}`);
       else window.dispatchEvent(new CustomEvent("pending-export"));

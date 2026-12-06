@@ -10,6 +10,7 @@ import {
   createProject,
   DATA_DIR,
   deleteProject,
+  ROOT,
   getProject,
   historyInfo,
   HttpError,
@@ -26,9 +27,34 @@ import { detectSilences, encodeFinal, probe, remux, run } from "./ffmpeg.js";
 import { buildMcpServer } from "./tools.js";
 import { generateMusic } from "./music.js";
 import { listUploads } from "./uploads.js";
+import { registerWindowRoutes } from "./windows.js";
+import { registerPrompterRoutes } from "./prompter.js";
 
 const PORT = Number(process.env.API_PORT ?? 4317);
+// Loopback only by default: the API can read local files (background images) and drive the editor.
+const HOST = process.env.HOST ?? "127.0.0.1";
+const PROD = process.env.NODE_ENV === "production";
+const WEB_URL = PROD ? `http://localhost:${PORT}` : `http://localhost:${process.env.WEB_PORT ?? 5173}`;
 const app = express();
+
+// Only answer requests addressed to this machine (blocks DNS rebinding) and, when a browser sends an
+// Origin, only from a local page (blocks other websites posting to the API or MCP endpoint).
+const ALLOWED_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", ...(process.env.ALLOWED_HOSTS?.split(",").map((h) => h.trim().toLowerCase()) ?? [])]);
+const hostname = (hostPort: string) => hostPort.replace(/:\d+$/, "").toLowerCase();
+app.use((req, res, next) => {
+  const host = hostname(req.headers.host ?? "");
+  if (!ALLOWED_HOSTS.has(host)) return res.status(403).json({ error: `Host "${host}" not allowed. Add it to ALLOWED_HOSTS to permit it.` });
+  const origin = req.headers.origin;
+  // "null" comes from sandboxed iframes and file:// pages, which any website can create: allow it for reads only.
+  if (origin && (origin !== "null" || (req.method !== "GET" && req.method !== "HEAD"))) {
+    let ok = false;
+    try {
+      ok = ALLOWED_HOSTS.has(hostname(new URL(origin).host));
+    } catch {}
+    if (!ok) return res.status(403).json({ error: `Origin "${origin}" not allowed.` });
+  }
+  next();
+});
 
 // ---------- live clients (SSE) ----------
 interface Client {
@@ -75,7 +101,7 @@ app.post("/api/clients/ack", express.json(), (req, res) => {
 
 /**
  * Ask an open editor tab to render an export. Tabs are tried newest-first (ones showing this project first)
- * and must acknowledge within 2.5s, so a stale connection can't silently swallow the request.
+ * and must acknowledge within 6s, so a stale connection can't silently swallow the request.
  */
 async function requestExport(projectId: string, options: ExportOptions) {
   const all = [...clients.values()].reverse();
@@ -95,9 +121,14 @@ async function requestExport(projectId: string, options: ExportOptions) {
     });
     send(target.res, { type: "export-request", projectId, options, requestId } satisfies BusEvent);
     if (await acked) return { ok: true, message: `Export started in the user's editor (${options.height}p, ${options.fps}fps). It renders in real time (about as long as the video); poll get_project for status.` };
-    clients.delete(target.id); // didn't answer: treat as dead
+    // Didn't answer: the connection is dead, or the tab can't export right now (e.g. it's recording).
+    // Closing the stream drops a dead one; a live tab reconnects on its own and keeps getting live edits.
+    clients.delete(target.id);
+    target.res.end();
   }
-  return { ok: false, message: "The Demo Studio app isn't open in a browser. Ask the user to open http://localhost:5173 and try again." };
+  if (candidates.length)
+    return { ok: false, message: `No open Framecast tab accepted the export (a tab on the recording screen can't export). Ask the user to open the project in the editor (${WEB_URL}) and try again.` };
+  return { ok: false, message: `The Framecast app isn't open in a browser. Ask the user to open ${WEB_URL} and try again.` };
 }
 
 // ---------- MCP (Streamable HTTP, stateless) ----------
@@ -379,6 +410,9 @@ api.post(
 
 api.get("/uploads", (_req, res) => res.json(listUploads()));
 
+registerWindowRoutes(api);
+registerPrompterRoutes(api);
+
 api.delete(
   "/uploads/:file",
   wrap((req, res) => {
@@ -389,15 +423,15 @@ api.delete(
 );
 
 api.get("/info", (_req, res) =>
-  res.json({ mcpUrl: `http://localhost:${PORT}/mcp`, liveClients: clients.size, clients: [...clients.values()].map((c) => ({ id: c.id, projectId: c.projectId ?? null })), dataDir: DATA_DIR, cwd: process.cwd(), stdioScript: path.join(process.cwd(), "server", "mcp-stdio.ts") }),
+  res.json({ mcpUrl: `http://localhost:${PORT}/mcp`, liveClients: clients.size, clients: [...clients.values()].map((c) => ({ id: c.id, projectId: c.projectId ?? null })), dataDir: DATA_DIR, cwd: ROOT, stdioScript: path.join(ROOT, "server", "mcp-stdio.ts"), nodePath: process.execPath, tsxCli: path.join(ROOT, "node_modules", "tsx", "dist", "cli.mjs") }),
 );
 
 app.use("/api", api);
 app.use("/uploads", express.static(ASSETS_DIR, { fallthrough: false, maxAge: "1y", immutable: true }));
 app.use("/media", express.static(DATA_DIR, { acceptRanges: true, fallthrough: false }));
 
-const dist = path.join(process.cwd(), "dist");
-if (process.env.NODE_ENV === "production" && fs.existsSync(dist)) {
+const dist = path.join(ROOT, "dist");
+if (PROD && fs.existsSync(dist)) {
   app.use(express.static(dist));
   app.get("*", (_req, res) => res.sendFile(path.join(dist, "index.html")));
 }
@@ -408,7 +442,8 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   res.status(status).json({ error: err.message ?? "error" });
 });
 
-app.listen(PORT, () => {
-  console.log(`Demo Studio server on http://localhost:${PORT}`);
+app.listen(PORT, HOST, () => {
+  console.log(`Framecast server on http://localhost:${PORT}`);
   console.log(`MCP endpoint: http://localhost:${PORT}/mcp`);
+  console.log(`Open the app: ${WEB_URL}`);
 });

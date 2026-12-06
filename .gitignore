@@ -1,4 +1,30 @@
-node_modules
-dist
-data
+# Dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Recordings, uploads, generated music and compiled macOS helpers (data/bin/)
+data/
+# Helpers are compiled into the parent of DATA_DIR; this keeps a stray one out of the repo too
+/bin/
+
+# Environment and secrets
+.env
+.env.*
+
+# Logs
+*.log
+
+# OS junk
 .DS_Store
+Thumbs.db
+desktop.ini
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*~
+
+# Personal Claude Code settings (.claude/launch.json is shared and tracked)
+.claude/settings.local.json

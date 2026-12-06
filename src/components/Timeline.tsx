@@ -47,10 +47,12 @@ function loadPeaks(url: string): Promise<Float32Array | null> {
       url,
       (async () => {
         try {
-          const buf = await (await fetch(url)).arrayBuffer();
+          const res = await fetch(url);
+          if (!res.ok) throw new Error(res.statusText);
+          const buf = await res.arrayBuffer();
+          // Browsers cap live AudioContexts, so close it even when decoding fails.
           const ctx = new AudioContext();
-          const audio = await ctx.decodeAudioData(buf);
-          ctx.close();
+          const audio = await ctx.decodeAudioData(buf).finally(() => ctx.close());
           const data = audio.getChannelData(0);
           const N = 4000;
           const per = Math.max(1, Math.floor(data.length / N));
@@ -304,9 +306,11 @@ export const Timeline = memo(function Timeline({ edit, duration, selection, onSe
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
     return () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
     };
   });
 

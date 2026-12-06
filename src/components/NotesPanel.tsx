@@ -216,6 +216,7 @@ export function NotesPanel({ project, edit, onLocal, onCommit, onSeek, focusId, 
                     <button
                       className="icon-btn"
                       data-tip="Move to playhead"
+                      aria-label="Move comment to playhead"
                       onClick={() => {
                         const time = +timeStore.get().toFixed(2);
                         onCommit({ ...edit, notes: edit.notes.map((x) => (x.id === n.id ? { ...x, time } : x)).sort((a, b) => a.time - b.time) }, "Moved comment");
@@ -223,13 +224,14 @@ export function NotesPanel({ project, edit, onLocal, onCommit, onSeek, focusId, 
                     >
                       <IconTarget size={13} />
                     </button>
-                    <button className="icon-btn danger-hover" data-tip="Delete" onClick={() => onCommit({ ...edit, notes: edit.notes.filter((x) => x.id !== n.id) }, "Deleted comment")}>
+                    <button className="icon-btn danger-hover" data-tip="Delete" aria-label="Delete comment" onClick={() => onCommit({ ...edit, notes: edit.notes.filter((x) => x.id !== n.id) }, "Deleted comment")}>
                       <IconTrash size={13} />
                     </button>
                   </div>
                   <button
                     className={"resolve" + (n.done ? " on" : "")}
                     data-tip={n.done ? "Reopen" : "Resolve"}
+                    aria-label={n.done ? "Reopen comment" : "Resolve comment"}
                     onClick={(e) => {
                       e.stopPropagation();
                       patch(n.id, { done: !n.done }, n.done ? "Reopened comment" : "Resolved comment");
@@ -286,11 +288,14 @@ export function NotesPanel({ project, edit, onLocal, onCommit, onSeek, focusId, 
         <button
           className={"primary copy-prompt" + (copied ? " copied" : "")}
           disabled={!promptCount}
-          onClick={async () => {
-            await copyText(feedbackPrompt(project));
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-          }}
+          onClick={() =>
+            copyText(feedbackPrompt(project))
+              .then(() => {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2000);
+              })
+              .catch(() => {})
+          }
           title="Copies one prompt with every open comment. Paste it into Claude."
         >
           {copied ? (

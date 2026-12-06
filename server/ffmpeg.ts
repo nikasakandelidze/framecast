@@ -48,7 +48,20 @@ export async function frameAt(file: string, t: number, width = 1280): Promise<Bu
 export async function storyboard(file: string, duration: number, count: number, cols = 4): Promise<{ image: Buffer; times: number[] }> {
   const times = Array.from({ length: count }, (_, i) => ((i + 0.5) * duration) / count);
   const rows = Math.ceil(count / cols);
-  const frames = await Promise.all(times.map((t) => frameAt(file, t, 480)));
+  // The video track can end before `duration` (audio often runs longer), so step back until a frame decodes.
+  const grab = async (t: number) => {
+    let err: unknown;
+    for (const back of [0, 0.3, 1, 2]) {
+      try {
+        const img = await frameAt(file, Math.max(0, t - back), 480);
+        if (img.length) return img;
+      } catch (e) {
+        err = e;
+      }
+    }
+    throw err instanceof Error ? err : new Error(`Couldn't read a frame at ${t.toFixed(2)}s.`);
+  };
+  const frames = await Promise.all(times.map(grab));
   const tmp = fs.mkdtempSync(path.join(path.dirname(file), "sb-"));
   try {
     frames.forEach((f, i) => fs.writeFileSync(path.join(tmp, `f${String(i).padStart(3, "0")}.jpg`), f));

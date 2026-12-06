@@ -24,6 +24,10 @@ function Card({ p, i, onDelete }: { p: Project; i: number; onDelete: () => void 
       className={"card" + (p.ready ? "" : " processing")}
       style={{ ["--i" as string]: Math.min(i, 12) }}
       onClick={() => p.ready && navigate(`#/edit/${p.id}`)}
+      role="link"
+      tabIndex={p.ready ? 0 : -1}
+      aria-label={`Open ${p.name}`}
+      onKeyDown={(e) => e.target === e.currentTarget && e.key === "Enter" && p.ready && navigate(`#/edit/${p.id}`)}
       onMouseEnter={() => {
         const v = vid.current;
         if (v) {
@@ -87,8 +91,11 @@ export function Library() {
   const load = () =>
     api
       .list()
-      .then(setProjects)
-      .catch((e) => setError(`Can't reach the Demo Studio server (${e.message}). Is "npm run dev" running?`));
+      .then((list) => {
+        setProjects(list);
+        setError(null);
+      })
+      .catch((e) => setError(`Can't reach the Framecast server (${e.message}). Is "npm run dev" running?`));
 
   useEffect(() => {
     load();
@@ -101,8 +108,12 @@ export function Library() {
   const remove = async (p: Project) => {
     setConfirm(null);
     setProjects((list) => list?.filter((x) => x.id !== p.id) ?? null);
-    await api.remove(p.id);
-    toast({ text: `Deleted “${p.name}”`, kind: "default" });
+    try {
+      await api.remove(p.id);
+      toast({ text: `Deleted “${p.name}”`, kind: "default" });
+    } catch (e: any) {
+      toast({ text: `Couldn't delete “${p.name}”: ${e.message}`, kind: "error" });
+    }
     load();
   };
 
@@ -110,7 +121,7 @@ export function Library() {
     <div className="page library">
       <header className="topbar">
         <div className="brand">
-          <span className="logo" /> Demo Studio
+          <span className="logo" /> Framecast
         </div>
         <div className="spacer" />
         <button className="primary big rec-cta" onClick={() => navigate("#/record")}>

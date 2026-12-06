@@ -1,10 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { EventEmitter } from "node:events";
+import { fileURLToPath } from "node:url";
 import type { Activity, EditState, Project } from "../shared/types.js";
 import { defaultEdit } from "../shared/types.js";
 
-export const DATA_DIR = path.resolve(process.env.DATA_DIR ?? path.join(process.cwd(), "data", "projects"));
+/** Repository root. Paths default to it (not the cwd) so the server and the stdio bridge agree wherever they're launched from. */
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+export const DATA_DIR = path.resolve(process.env.DATA_DIR ?? path.join(ROOT, "data", "projects"));
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 export const ASSETS_DIR = path.resolve(process.env.ASSETS_DIR ?? path.join(DATA_DIR, "..", "uploads"));

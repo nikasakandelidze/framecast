@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Framecast">
+  <defs>
+    <linearGradient id="fc-bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="128" y2="128">
+      <stop offset="0" stop-color="#8f80ff"/>
+      <stop offset="0.55" stop-color="#6d5dfc"/>
+      <stop offset="1" stop-color="#5a7bff"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#fc-bg)"/>
+  <!-- the framed screen -->
+  <rect x="22" y="30" width="78" height="56" rx="11" fill="none" stroke="#fff" stroke-width="8"/>
+  <!-- the camera bubble, cut out of the frame -->
+  <circle cx="94" cy="88" r="21" fill="url(#fc-bg)"/>
+  <circle cx="94" cy="88" r="15" fill="#fff"/>
+</svg>

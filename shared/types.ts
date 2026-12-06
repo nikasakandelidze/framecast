@@ -1,4 +1,4 @@
-// Shared data model for Demo Studio. All times are in SOURCE seconds
+// Shared data model for Framecast. All times are in SOURCE seconds
 // (seconds into the raw recording), never output seconds.
 
 export type Aspect = "16:9" | "9:16" | "1:1" | "4:3";
@@ -108,6 +108,14 @@ export interface TransitionSettings {
   duration: number;
 }
 
+/** A crop of the raw screen recording, normalized 0-1 over the full frame. Applies to the whole video. */
+export interface Crop {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface EditState {
   trim: { start: number; end: number };
   cuts: Cut[];
@@ -121,6 +129,8 @@ export interface EditState {
   camera: CameraStyle;
   audio: AudioSettings;
   transition?: TransitionSettings;
+  /** Crop of the screen recording; absent = the full frame. */
+  crop?: Crop;
 }
 
 export interface ExportInfo {
@@ -278,7 +288,7 @@ export function feedbackPrompt(p: { id: string; name: string; edit: EditState })
   const open = p.edit.notes.filter((n) => !n.done && n.author === "user" && n.text.trim()).sort((a, b) => a.time - b.time);
   const lines = open.map((n, i) => `${i + 1}. [${fmtTime(n.time)} · ${n.time.toFixed(2)}s] ${n.text.trim().replace(/\s*\n\s*/g, " / ")}`);
   return [
-    `Please revise my Demo Studio video "${p.name}" (project id: ${p.id}) using the demo-studio MCP tools.`,
+    `Please revise my Framecast video "${p.name}" (project id: ${p.id}) using the framecast MCP tools.`,
     `I left ${open.length} timestamped comment${open.length === 1 ? "" : "s"} while previewing it. Times are source seconds on the timeline, so use them directly with the tools.`,
     ``,
     ...lines,

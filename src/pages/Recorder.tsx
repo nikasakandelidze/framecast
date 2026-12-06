@@ -6,11 +6,12 @@ import { api, upload } from "../api";
 import { navigate } from "../App";
 import { CameraControls, Field, FrameControls, LAYOUT_OPTIONS, Segmented } from "../components/StyleControls";
 import { SpeakerNotes } from "../components/SpeakerNotes";
+import { cropSupported, cropToWindow, listWindows, windowLabel, type DisplayInfo, type WindowInfo } from "../windowCrop";
 
 type SourceMode = "both" | "screen" | "camera";
 type Phase = "setup" | "countdown" | "recording" | "paused" | "saving";
 
-const SETTINGS_KEY = "demo-studio:recorder";
+const SETTINGS_KEY = "framecast:recorder";
 
 function loadSettings() {
   try {
@@ -46,7 +47,15 @@ export function Recorder() {
     return e;
   });
   const [name, setName] = useState("");
+  // What the browser's screen picker returned, and what gets recorded (that, or that cropped to a window).
+  const [rawScreen, setRawScreen] = useState<MediaStream | null>(null);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const screenRef = useRef<MediaStream | null>(null);
+  screenRef.current = screenStream;
+  const [cropWinId, setCropWinId] = useState<number | null>(null);
+  const [windows, setWindows] = useState<{ displays: DisplayInfo[]; windows: WindowInfo[]; screenAccess?: boolean } | null>(null);
+  const [windowsError, setWindowsError] = useState<string | null>(null);
+  const [cropProblem, setCropProblem] = useState<string | null>(null);
   const [camStream, setCamStream] = useState<MediaStream | null>(null);
   const [micStream, setMicStream] = useState<MediaStream | null>(null);
   const [phase, setPhase] = useState<Phase>("setup");
@@ -70,11 +79,23 @@ export function Recorder() {
   const wantCam = mode !== "screen";
 
   useEffect(() => {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ mode, camId, micId, sysAudio, noiseSuppression, style: edit.style, camera: edit.camera, layout: edit.defaultLayout, script }));
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({ mode, camId, micId, sysAudio, noiseSuppression, style: edit.style, camera: edit.camera, layout: edit.defaultLayout, script }));
+    } catch {
+      /* storage full or disabled: settings just aren't remembered */
+    }
   }, [mode, camId, micId, sysAudio, noiseSuppression, edit, script]);
 
   // Unlock device labels, then list devices.
   useEffect(() => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setError(
+        window.isSecureContext
+          ? "This browser can't record (no camera/screen capture or MediaRecorder). Use a recent Chrome, Edge or Arc."
+          : "Recording needs a secure page. Open Framecast at http://localhost instead of a network address.",
+      );
+      return;
+    }
     let cancelled = false;
     const refresh = async () => {
       const list = await navigator.mediaDevices.enumerateDevices();
@@ -106,7 +127,7 @@ export function Recorder() {
 
   // Camera stream
   useEffect(() => {
-    if (!wantCam) {
+    if (!wantCam || !navigator.mediaDevices?.getUserMedia) {
       setCamStream(null);
       return;
     }
@@ -130,7 +151,7 @@ export function Recorder() {
 
   // Mic stream + level meter
   useEffect(() => {
-    if (micId === "none") {
+    if (micId === "none" || !navigator.mediaDevices?.getUserMedia) {
       setMicStream(null);
       return;
     }
@@ -198,31 +219,76 @@ export function Recorder() {
   }, [edit, wantScreen, wantCam, screenVid, camVid]);
 
   const pickScreen = useCallback(async (): Promise<MediaStream | null> => {
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      setError("This browser can't capture the screen. Use a recent desktop Chrome, Edge or Arc, or record the camera only.");
+      return null;
+    }
     try {
       const st = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 60 }, width: { ideal: 3840 }, height: { ideal: 2160 } },
+        // Open the picker on "Entire Screen": only a full-screen capture includes other apps'
+        // overlay windows, such as a custom pointer drawn by another app. Window and tab captures leave them out.
+        video: { frameRate: { ideal: 60 }, width: { ideal: 3840 }, height: { ideal: 2160 }, displaySurface: "monitor", cursor: "always" },
         audio: sysAudio,
         // Chrome-only hints
         selfBrowserSurface: "exclude",
         surfaceSwitching: "include",
         systemAudio: sysAudio ? "include" : "exclude",
       } as DisplayMediaStreamOptions);
-      screenStream?.getTracks().forEach((t) => t.stop());
-      screenVid.srcObject = st;
-      screenVid.play().catch(() => {});
+      rawScreen?.getTracks().forEach((t) => t.stop());
       st.getVideoTracks()[0].addEventListener("ended", () => {
         if (recRef.current) stopRef.current();
-        else setScreenStream(null);
+        else setRawScreen(null);
       });
-      setScreenStream(st);
+      setRawScreen(st);
       return st;
     } catch (e: any) {
       if (e.name !== "NotAllowedError") setError(`Screen: ${e.message}`);
       return null;
     }
-  }, [sysAudio, screenStream, screenVid]);
+  }, [sysAudio, rawScreen]);
 
-  useEffect(() => () => screenStream?.getTracks().forEach((t) => t.stop()), [screenStream]);
+  useEffect(() => () => rawScreen?.getTracks().forEach((t) => t.stop()), [rawScreen]);
+
+  const refreshWindows = useCallback(() => {
+    setWindowsError(null);
+    listWindows()
+      .then(setWindows)
+      .catch((e) => setWindowsError(e.message));
+  }, []);
+  useEffect(() => {
+    if (wantScreen) refreshWindows();
+  }, [wantScreen, refreshWindows]);
+  const cropWin = windows?.windows.find((w) => w.id === cropWinId) ?? null;
+  // A refreshed list without the chosen window (it was closed): turn the crop off rather than keep
+  // cropping to a window the picker no longer shows.
+  useEffect(() => {
+    if (windows && cropWinId != null && !windows.windows.some((w) => w.id === cropWinId)) setCropWinId(null);
+  }, [windows, cropWinId]);
+
+  // The recorded screen: the shared screen as is, or cut down to the chosen window.
+  useEffect(() => {
+    setCropProblem(null);
+    if (!rawScreen) {
+      setScreenStream(null);
+      screenVid.srcObject = null;
+      return;
+    }
+    if (!cropWin || !windows) {
+      screenVid.srcObject = rawScreen;
+      screenVid.play().catch(() => {});
+      setScreenStream(rawScreen);
+      return;
+    }
+    const crop = cropToWindow(rawScreen, cropWin, windows.displays, setCropProblem);
+    screenVid.srcObject = crop.stream;
+    screenVid.play().catch(() => {});
+    setScreenStream(crop.stream);
+    return () => crop.stop();
+    // Re-crop only when the window or the shared screen changes, not when the list refreshes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawScreen, cropWinId, screenVid]);
+
+  const rawSurface = (rawScreen?.getVideoTracks()[0]?.getSettings() as any)?.displaySurface as string | undefined;
 
   const begin = (screen: MediaStream | null) => {
     const audioCtx = new AudioContext();
@@ -243,25 +309,36 @@ export function Recorder() {
     const chunks = { screen: [] as Blob[], camera: [] as Blob[] };
     const rec: NonNullable<typeof recRef.current> = { chunks, audioCtx };
 
-    if (screen) {
-      const tracks = [screen.getVideoTracks()[0], ...(audioTrack ? [audioTrack] : [])];
-      rec.screen = new MediaRecorder(new MediaStream(tracks), { mimeType: pickMime(!!audioTrack), videoBitsPerSecond: 14_000_000, audioBitsPerSecond: 192_000 });
-      rec.screen.ondataavailable = (e) => e.data.size && chunks.screen.push(e.data);
-    }
-    if (camStream && wantCam) {
-      const withAudio = !screen && audioTrack;
-      const tracks = [camStream.getVideoTracks()[0], ...(withAudio ? [audioTrack!] : [])];
-      rec.camera = new MediaRecorder(new MediaStream(tracks), { mimeType: pickMime(!!withAudio), videoBitsPerSecond: 6_000_000, audioBitsPerSecond: 192_000 });
-      rec.camera.ondataavailable = (e) => e.data.size && chunks.camera.push(e.data);
-    }
-    if (!rec.screen && !rec.camera) {
-      setError("Nothing to record — pick a screen or a camera.");
+    try {
+      if (screen) {
+        const tracks = [screen.getVideoTracks()[0], ...(audioTrack ? [audioTrack] : [])];
+        rec.screen = new MediaRecorder(new MediaStream(tracks), { mimeType: pickMime(!!audioTrack), videoBitsPerSecond: 14_000_000, audioBitsPerSecond: 192_000 });
+        rec.screen.ondataavailable = (e) => e.data.size && chunks.screen.push(e.data);
+      }
+      if (camStream && wantCam) {
+        const withAudio = !screen && audioTrack;
+        const tracks = [camStream.getVideoTracks()[0], ...(withAudio ? [audioTrack!] : [])];
+        rec.camera = new MediaRecorder(new MediaStream(tracks), { mimeType: pickMime(!!withAudio), videoBitsPerSecond: 6_000_000, audioBitsPerSecond: 192_000 });
+        rec.camera.ondataavailable = (e) => e.data.size && chunks.camera.push(e.data);
+      }
+      if (!rec.screen && !rec.camera) {
+        audioCtx.close();
+        setError("Nothing to record — pick a screen or a camera.");
+        setPhase("setup");
+        return;
+      }
+      rec.screen?.start(1000);
+      rec.camera?.start(1000);
+    } catch (e: any) {
+      // e.g. a browser whose MediaRecorder can't write WebM
+      if (rec.screen?.state !== "inactive") rec.screen?.stop();
+      if (rec.camera?.state !== "inactive") rec.camera?.stop();
+      audioCtx.close();
+      setError(`Couldn't start recording: ${e.message}`);
       setPhase("setup");
       return;
     }
     recRef.current = rec;
-    rec.screen?.start(1000);
-    rec.camera?.start(1000);
     timeRef.current = { start: performance.now(), pausedAt: 0, pausedTotal: 0 };
     setMarkers([]);
     setPhase("recording");
@@ -269,10 +346,14 @@ export function Recorder() {
 
   const start = async () => {
     setError(null);
-    let screen = screenStream;
-    if (wantScreen && !screen) {
-      screen = await pickScreen();
-      if (!screen) return;
+    let raw = rawScreen;
+    if (wantScreen && !raw) {
+      raw = await pickScreen();
+      if (!raw) return;
+    }
+    if (wantScreen && cropWin && (raw!.getVideoTracks()[0]?.getSettings() as any).displaySurface !== "monitor") {
+      setError("To crop to a window, share “Entire Screen” — click “Change screen / window”.");
+      return;
     }
     if (wantCam && !camStream) {
       setError("Camera isn't ready yet.");
@@ -283,7 +364,8 @@ export function Recorder() {
       setCount(i);
       await new Promise((r) => setTimeout(r, 900));
     }
-    begin(wantScreen ? screen : null);
+    // The recorded stream (possibly cropped) is set up from the picked screen during the countdown.
+    begin(wantScreen ? screenRef.current : null);
   };
 
   // Timer
@@ -313,7 +395,8 @@ export function Recorder() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement).tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement).isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key.toLowerCase() === "m") dropMarker();
     };
     window.addEventListener("keydown", onKey);
@@ -375,7 +458,7 @@ export function Recorder() {
       if (blobs.camera) await upload(`/api/projects/${p.id}/media/camera`, blobs.camera, (f) => setProgress(`Uploading camera ${Math.round(f * 100)}%`));
       setProgress("Processing…");
       await api.finalize(p.id);
-      screenStream?.getTracks().forEach((t) => t.stop());
+      rawScreen?.getTracks().forEach((t) => t.stop());
       navigate(`#/edit/${p.id}`);
     } catch (e: any) {
       setError(`Saving failed: ${e.message}`);
@@ -383,6 +466,19 @@ export function Recorder() {
     }
   };
   stopRef.current = stop;
+
+  // Leaving the page mid-recording (e.g. a typed URL) must not leave recorders and audio running.
+  useEffect(
+    () => () => {
+      const rec = recRef.current;
+      if (!rec) return;
+      recRef.current = null;
+      if (rec.screen && rec.screen.state !== "inactive") rec.screen.stop();
+      if (rec.camera && rec.camera.state !== "inactive") rec.camera.stop();
+      rec.audioCtx?.close();
+    },
+    [],
+  );
 
   const discard = async () => {
     await stopRecorders();
@@ -463,14 +559,55 @@ export function Recorder() {
               />
             </Field>
             {wantScreen && (
+              <>
               <Field label="Screen">
                 <div className="row">
                   <button onClick={pickScreen} disabled={busy}>
-                    {screenStream ? "Change screen / window" : "Choose screen / window / tab"}
+                    {rawScreen ? "Change screen / window" : cropWin ? "Choose the entire screen" : "Choose screen / window / tab"}
                   </button>
-                  {screenStream && <span className="ok-pill">✓ {screenStream.getVideoTracks()[0]?.getSettings().width}×{screenStream.getVideoTracks()[0]?.getSettings().height}</span>}
+                  {rawScreen && (
+                    <span className="ok-pill">
+                      ✓ {cropWin ? `cropped to ${cropWin.app}` : `${rawScreen.getVideoTracks()[0]?.getSettings().width}×${rawScreen.getVideoTracks()[0]?.getSettings().height}`}
+                    </span>
+                  )}
                 </div>
+                {cropWin && rawScreen && rawSurface !== "monitor" && (
+                  <p className="small warn-text">To crop to a window, share “Entire Screen” in the picker, not a window or tab.</p>
+                )}
+                {cropProblem && <p className="small warn-text">{cropProblem}</p>}
+                {!cropWin && rawScreen && rawSurface !== "monitor" && (
+                  <p className="muted small">
+                    You're recording a single window or tab, so overlays from other apps (like a cursor highlighter) won't appear. Use “Crop to window” below and share the entire screen to keep them.
+                  </p>
+                )}
               </Field>
+              {cropSupported() && (
+                <Field label="Crop to window">
+                  <div className="row">
+                    <select value={cropWinId ?? ""} onChange={(e) => setCropWinId(e.target.value ? Number(e.target.value) : null)} disabled={busy}>
+                      <option value="">Off</option>
+                      {windows?.windows.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {windowLabel(w)}
+                        </option>
+                      ))}
+                    </select>
+                    <button className="ghost" onClick={refreshWindows} disabled={busy} title="Refresh the window list">
+                      Refresh
+                    </button>
+                  </div>
+                  {windowsError ? (
+                    <p className="small warn-text">{windowsError}</p>
+                  ) : windows?.screenAccess === false ? (
+                    <p className="small warn-text">
+                      Window titles are hidden. Give Screen Recording permission to the app running the Framecast server (usually your terminal) in System Settings → Privacy &amp; Security, then restart the server.
+                    </p>
+                  ) : (
+                    <p className="muted small">Records the entire screen, cut to this window and following it as it moves, so other apps' overlays (like a cursor highlighter) stay in.</p>
+                  )}
+                </Field>
+              )}
+              </>
             )}
             {wantCam && (
               <Field label="Camera">
@@ -515,15 +652,7 @@ export function Recorder() {
             </Field>
           </section>
 
-          <SpeakerNotes
-            script={script}
-            setScript={setScript}
-            recording={phase === "recording" || phase === "paused"}
-            paused={phase === "paused"}
-            elapsed={elapsed}
-            markers={markers}
-            onMarker={dropMarker}
-          />
+          <SpeakerNotes script={script} setScript={setScript} recording={phase === "recording" || phase === "paused"} paused={phase === "paused"} />
 
           <section>
             <h3>Layout</h3>

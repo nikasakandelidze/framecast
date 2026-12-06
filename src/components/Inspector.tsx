@@ -5,6 +5,7 @@ import { CameraControls, Field, FrameControls, LAYOUT_OPTIONS, Segmented, Slider
 import { IconArrowLeft, IconLayout, IconRestore, IconScissors, IconSparkle, IconTrash, IconType, IconZoom } from "./Icons";
 import { Avatar } from "./NotesPanel";
 import { FocusPicker } from "./FocusPicker";
+import { CropPicker } from "./CropPicker";
 import { ConnectClaude } from "./ConnectClaude";
 import { NotesPanel } from "./NotesPanel";
 
@@ -203,6 +204,11 @@ export function Inspector({ project, edit, selection, onSelect, onLocal, onCommi
           <Field label="Default layout">
             <Segmented value={edit.defaultLayout} options={LAYOUT_OPTIONS} onChange={(v) => set("defaultLayout", v, `Default layout ${v}`)} />
           </Field>
+          {project.hasScreen && (
+            <Field label="Crop screen">
+              <CropPicker video={screenVideo} crop={edit.crop} onChange={(c, msg) => set("crop", c, msg)} />
+            </Field>
+          )}
           <FrameControls style={edit.style} onChange={(s, msg) => set("style", s, msg)} onCommit={(msg) => onCommit(edit, msg)} />
         </>
       )}

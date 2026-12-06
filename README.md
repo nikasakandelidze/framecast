@@ -1,68 +1,245 @@
-# Demo Studio
+<div align="center">
 
-A local Loom / Screen Studio alternative for recording polished product demos and editing them by hand or with Claude over MCP.
+<img src="docs/logo.svg" width="88" height="88" alt="Framecast logo" />
 
-- **Record:** screen, camera, or both. Pick any mic (external USB/XLR interfaces included), see a live level meter, and optionally capture system or tab audio.
-- **Frame it:** set the aspect ratio (16:9, 9:16, 1:1, 4:3), a gradient or your own background image (with blur and dim), padding, corner radius, shadow, and camera bubble shape, size and corner. The preview while recording is the final framing.
-- **Edit:** cinematic zooms with eased motion and optional pan, trimming, cuts, layout segments (bubble, screen only, full-frame camera, split) with animated transitions, and text overlays (title card, lower third, caption, badge). Undo and redo work for every edit.
-- **Private notes (never in the video):**
-  - Speaker notes / teleprompter while recording. "Pop out" opens a floating always-on-top window in Chrome.
-  - Press **M** while recording to drop a timestamped marker.
-  - Timestamped notes in the editor (press **N**), shown as pins on the timeline and as a hint over the preview.
-  - Claude reads them as instructions (for example "zoom on pricing here") and can leave its own review notes.
-  - To keep the notes window itself out of the recording, share a window or tab rather than the entire screen.
-- **Edit with Claude:** Claude can view frames and storyboards, find silences and scene changes, then add zooms, cuts, layouts and titles. Every change appears live in the open editor.
-- **Export:** MP4 (H.264 + AAC) at 720p, 1080p or 1440p and 30 or 60 fps. Optional "studio sound" removes hiss and normalizes loudness to −16 LUFS.
+# Framecast
 
-## Run
+### The open-source screen recorder your AI agent can edit.
 
-Requires Node 20+ and `ffmpeg` (`brew install ffmpeg`).
+Record polished product demos in your browser, then edit them by hand, or hand the timeline to Claude
+(or any MCP agent) and watch it cut, zoom and frame your video live.
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-7c6cff)](LICENSE) [![Node 20+](https://img.shields.io/badge/node-%3E%3D20-5a7bff)](.nvmrc) [![MCP: 24 tools](https://img.shields.io/badge/MCP-24%20tools-e0825f)](docs/mcp.md) [![CI](https://github.com/nikasakandelidze/framecast/actions/workflows/ci.yml/badge.svg)](https://github.com/nikasakandelidze/framecast/actions/workflows/ci.yml) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-3ccf91)](CONTRIBUTING.md)
+
+[**Quick start**](#quick-start) · [**Why Framecast**](#why-framecast) · [**Edit with an agent**](#edit-with-an-agent) · [**Docs**](docs/) · [**Roadmap**](#roadmap)
+
+<img src="docs/images/agent-editing.gif" alt="An agent editing a recording live over MCP: it adds a zoom, changes the background, adds a caption, switches to a split layout and makes a vertical cut while the editor updates in real time" />
+
+<sub>Real capture: an agent calling Framecast's MCP tools while the editor updates live. Every step is undoable.</sub>
+
+</div>
+
+---
+
+## Why Framecast
+
+Recording a demo takes two minutes. Making it good takes two hours. AI agents can do most of that work now, but screen recorders weren't built for them: agents can't see the video, can't make precise edits, and you can't point at the exact second you want changed.
+
+I made Framecast open source so you don't have to burn your own tokens (and weekends) building this from scratch. The UX is designed around the problems I kept hitting with every other recorder:
+
+| | Problem with other recorders | What Framecast does |
+|---|---|---|
+| 🌐 | Native apps tied to one OS, installers, closed code | **Fully web-based.** Runs in Chrome, `npm run dev` and go. About 7k lines of readable TypeScript. |
+| 🤖 | AI is a black-box "auto edit", or missing | **Agent-first.** A local MCP server with 24 tools. Agents see frames, edit live in your editor, and share your undo history. |
+| 💬 | Feedback to an agent is vague ("cut the boring bit") | **Timestamped comments.** Press `N` at any moment, then **Copy feedback** to hand the agent one precise prompt. It resolves each comment and can leave its own. |
+| 🎬 | One fixed camera position for the whole video | **Layouts per segment.** Bubble, screen only, full camera, or split, with animated transitions. |
+| ✂️ | Razor tools and endless scrubbing | **Fast cutting.** Drag across the waveform and press `C`. Silence detection, in/out points, non-destructive cuts. |
+| 🖼️ | Framing surprises after you stop recording | **WYSIWYG.** The recorder preview *is* the final framing; one renderer draws the preview and the export. |
+| 🪙 | Sending video to a model burns tokens | **Token-efficient tools.** A whole recording in one storyboard image; silence and scene detection run locally and return compact time ranges. |
+| 🔒 | Cloud uploads, plan limits, watermarks | **Local-first.** Everything stays in a folder on your machine. No account, no watermark, no length limit. |
+| 🎙️ | Great video, amateur audio | **Studio sound.** Any mic (XLR interfaces too), denoise and −16 LUFS loudness, plus royalty-free generated music. |
+| 📱 | Re-recording for vertical social clips | **Every aspect ratio.** 16:9, 9:16, 1:1, 4:3, exported up to 1440p at 60 fps. |
+
+The full reasoning is in **[Why Framecast exists](docs/why.md)**.
+
+## Quick start
+
+You'll need **Node.js 20+**, **ffmpeg** (with `ffprobe`) on your `PATH`, and **Chrome** (other Chromium browsers should work). The macOS-only teleprompter and window cropping also need the Xcode command line tools (`xcode-select --install`); everything else works without them.
 
 ```bash
+git clone https://github.com/nikasakandelidze/framecast.git
+cd framecast
 npm install
 npm run dev
 ```
 
-Open http://localhost:5173 in Chrome (recommended for screen capture). The API and MCP server run on port 4317; set `API_PORT` to change it.
+Open **http://localhost:5173** and click **New recording**. On macOS, the first recording asks for screen recording permission for your browser (**System Settings → Privacy & Security → Screen & System Audio Recording**). No ffmpeg yet? `brew install ffmpeg` on macOS, `sudo apt install ffmpeg` on Debian/Ubuntu, or `winget install ffmpeg` on Windows.
 
-## Connect Claude
+## Edit with an agent
 
-**Claude Code:** `.mcp.json` in this folder registers the server automatically. To use it from anywhere:
+Framecast serves MCP at `http://localhost:4317/mcp` while it's running.
+
+**Claude Code:** it's already configured in this folder through [`.mcp.json`](.mcp.json). To use it from anywhere:
 
 ```bash
-claude mcp add --transport http demo-studio http://localhost:4317/mcp
+claude mcp add --transport http framecast http://localhost:4317/mcp
 ```
 
-**Claude Desktop:** add this to `claude_desktop_config.json` (use the real absolute path):
+**Claude Desktop and other stdio clients:** open the **Claude** tab in the editor and copy the ready-made config with your paths filled in. Details are in the [MCP guide](docs/mcp.md#claude-desktop).
 
-```json
-{ "mcpServers": { "demo-studio": { "command": "npx", "args": ["-y", "tsx", "/ABSOLUTE/PATH/server/mcp-stdio.ts"] } } }
-```
+Then just ask:
 
-Keep `npm run dev` running. Example prompts:
+> Look at my latest Framecast recording and add smooth zooms on the important clicks.
 
-- "Look at my latest Demo Studio recording and add smooth zooms on the important clicks."
-- "Cut every silence longer than a second, add a title card, then export 1080p."
+> Go through my comments and do what they say, then leave me a note about anything you weren't sure of.
 
-### Tools
+> Cut every silence longer than a second, add a title card, make a 9:16 version with my camera full screen for the first 3 seconds, and export at 1080p.
 
-`list_projects`, `get_project`, `get_frames`, `get_storyboard`, `detect_silences`, `detect_scene_changes`, `add_zooms`, `update_zoom`, `add_cuts`, `set_trim`, `set_layout_segments`, `add_texts`, `set_style` (including `background_image` as an uploaded URL or a local file path), `list_background_images`, `set_camera`, `set_audio`, `add_notes`, `update_note`, `remove_items`, `clear`, `undo`, `redo`, `export_video`.
+## Features
 
-All times are in source seconds. Zoom focus `x`/`y` values are normalized from 0 to 1 over the raw screen frame.
+<table>
+<tr>
+<td width="50%" valign="top">
 
-## How it works
+### 🎥 Record
+- Screen, camera, or both
+- Any microphone, with a live level meter
+- System or tab audio
+- **Crop to a window** that follows it as it moves (macOS)
+- Private teleprompter under the MacBook notch (or floating anywhere), hidden from all screen capture so it never shows up in the video (macOS)
+- Press **M** to drop markers while you talk
 
-```
-browser (React)                          server (Express, :4317)
- ├─ Recorder: MediaRecorder per track ──► PUT media → ffmpeg remux → data/projects/<id>/
- ├─ Editor: canvas compositor (render.ts) ◄─ SSE live updates ◄─ store (edit JSON + undo)
- └─ Exporter: real-time canvas render ──► PUT webm → ffmpeg → H.264/AAC MP4 + loudnorm
-                                          /mcp (Streamable HTTP) ── Claude
-```
+</td>
+<td width="50%" valign="top">
 
-- `shared/types.ts` defines the edit model. An edit is plain JSON, so the UI and Claude edit the same document.
-- `src/render.ts` is the single compositor used for the live recording preview, editor playback and export, so what you see is what you export.
-- Export renders in real time inside an open editor tab. It keeps going if the tab is in the background (a worker timer takes over), but the tab must stay open.
-- Uploaded background images are stored in `data/uploads/` and shared across projects.
+### ✂️ Edit
+- Cinematic zooms with easing and pan
+- Waveform cutting, trims and one-click silence removal
+- Layout segments with animated transitions
+- Title cards, lower thirds, captions and badges
+- Timestamped private comments
+- Undo/redo shared between you and the agent
 
-Debug helpers: `npm run mcp:call -- <tool> '<json>'` and `npm run mcp:smoke -- <project_id>`.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### 🖼️ Frame
+- 16:9, 9:16, 1:1 and 4:3
+- Gradient presets or your own wallpaper, with blur and dim
+- Padding, corner radius, shadow and screen crop
+- Camera bubble shape, size, corner, mirror and border
+
+</td>
+<td width="50%" valign="top">
+
+### 📦 Export
+- MP4 (H.264 + AAC) at 720p, 1080p or 1440p
+- 30 or 60 fps
+- Studio sound: denoise, compression, −16 LUFS
+- Royalty-free generated background music
+
+</td>
+</tr>
+</table>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/comments.png" alt="Timestamped comments with a Copy prompt for Claude button" /><br /><sub><b>Comments:</b> leave feedback at exact moments, then hand it all to your agent in one prompt.</sub></td>
+    <td width="50%"><img src="docs/images/editor.png" alt="The editor with timeline, cuts, a zoom and framing controls" /><br /><sub><b>Editor:</b> waveform cutting, zoom and layout tracks, live framing controls.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/recorder.png" alt="The recorder with a live framed preview" /><br /><sub><b>Recorder:</b> the preview is the final framing.</sub></td>
+    <td width="50%"><img src="docs/images/export.png" alt="The export dialog" /><br /><sub><b>Export:</b> up to 1440p at 60 fps with studio sound.</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/images/teleprompter-notch.svg" alt="On your screen the teleprompter grows out of the MacBook notch; in the recording it isn't there" /><br /><sub><b>Teleprompter (macOS):</b> your script right under the camera, hidden from screen capture, scrolling with your recording. <a href="docs/user-guide.md#teleprompter">How it works</a>.</sub></td>
+  </tr>
+</table>
+
+## How it compares
+
+| | Framecast | Loom | Screen Studio | OBS Studio |
+|---|:-:|:-:|:-:|:-:|
+| Open source | ✅ | – | – | ✅ |
+| Free, no watermark or length limit | ✅ | Paid plans | Paid | ✅ |
+| Runs in the browser | ✅ | ✅ | – | – |
+| Recordings stay on your machine | ✅ | – | ✅ | ✅ |
+| Cinematic zooms and custom framing | ✅ | Limited | ✅ | – |
+| Edit with your own AI agent (MCP) | ✅ | – | – | – |
+| Timestamped comments for the agent | ✅ | – | – | – |
+| macOS, Windows, Linux | ✅ | ✅ | macOS only | ✅ |
+
+<sub>To the best of our knowledge as of December 2026. Spotted something out of date? [Open a pull request](CONTRIBUTING.md).</sub>
+
+## Use cases
+
+- **Product demos and launch videos** with zooms on the parts that matter
+- **Bug reports** your team (or your agent) can act on, with comments at the exact moment it breaks
+- **Pull request walkthroughs** and changelog videos
+- **Tutorials and onboarding** with a teleprompter and clean audio
+- **Social clips** in 9:16 or 1:1 from the same recording
+
+## Documentation
+
+| Guide | What's inside |
+|---|---|
+| [Why Framecast exists](docs/why.md) | The problems it solves and the principles behind it |
+| [User guide](docs/user-guide.md) | Recording, framing, editing, comments, shortcuts and export |
+| [Agents and MCP](docs/mcp.md) | Client setup, all 24 tools, prompts that work well, troubleshooting |
+| [Configuration](docs/configuration.md) | Scripts, environment variables, ports and the data folder |
+| [Architecture](docs/architecture.md) | How recording, live sync, rendering and export fit together |
+| [Troubleshooting](docs/troubleshooting.md) | Permissions, ffmpeg, exports and MCP connection problems |
+
+## Roadmap
+
+Ideas we'd love help with. Open an issue to discuss one before you start:
+
+- [ ] Local auto-captions and a transcript the agent can search
+- [ ] Click highlights and cursor smoothing
+- [ ] Auto-zoom suggestions from clicks and typing
+- [ ] GIF and WebM export, plus per-platform export presets
+- [ ] Multi-clip projects (combine several recordings)
+- [ ] Window cropping and the teleprompter on Windows and Linux
+- [ ] More MCP clients documented (Cursor, VS Code, Zed)
+
+## Platform support
+
+| | macOS | Windows | Linux |
+|---|---|---|---|
+| Record, edit, export | ✅ Tested | Should work, untested | Should work, untested |
+| System audio | Tab audio | Tab or system audio | Tab audio |
+| Crop to a window | ✅ (Xcode command line tools) | Not yet | Not yet |
+| Teleprompter (hidden from capture) | ✅ (Xcode command line tools) | Not yet | Not yet |
+| MCP server and agent editing | ✅ | Should work | ✅ (checked in CI) |
+
+Framecast is developed on macOS with Chrome. Everything except window cropping and the teleprompter uses standard browser APIs and ffmpeg, so other platforms should work. Reports and fixes are very welcome. See [Configuration](docs/configuration.md) for ports, environment variables and where data is stored.
+
+## FAQ
+
+<details>
+<summary><b>Is it really free?</b></summary>
+
+Yes. MIT-licensed, no account, no watermark, no length limit. You only pay for whatever model your agent uses, if you use one.
+</details>
+
+<details>
+<summary><b>Do I need Claude or any AI to use it?</b></summary>
+
+No. Everything works by hand. The MCP server is there when you want an agent to do the tedious parts.
+</details>
+
+<details>
+<summary><b>Does my video get uploaded anywhere?</b></summary>
+
+No. Recordings, edits and exports stay in `./data` on your machine. An agent only sees the frames and data it asks for through the MCP tools, and only when you connect one.
+</details>
+
+<details>
+<summary><b>Which agents work with it?</b></summary>
+
+Any MCP client. Claude Code and Claude Desktop are documented and tested; anything that speaks Streamable HTTP or stdio MCP should work.
+</details>
+
+<details>
+<summary><b>Why does export take as long as the video?</b></summary>
+
+Frames are composited in your browser with the same renderer as the preview, which guarantees the export matches what you see. Keep the tab visible while it renders.
+</details>
+
+<details>
+<summary><b>Why a web app instead of a native one?</b></summary>
+
+It runs on any OS with Chrome, there's nothing to install beyond Node and ffmpeg, and anyone who knows TypeScript and React can change it.
+</details>
+
+## Contributing
+
+Contributions of every size are welcome: bug reports, docs, platform testing and code. Start with [CONTRIBUTING.md](CONTRIBUTING.md), and please follow the [Code of Conduct](CODE_OF_CONDUCT.md). Security issues go through [SECURITY.md](SECURITY.md).
+
+**If Framecast saves you time, give it a ⭐. It helps other people find it.**
+
+## License
+
+[MIT](LICENSE)

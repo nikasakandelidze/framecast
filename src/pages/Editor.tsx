@@ -89,10 +89,15 @@ export function Editor({ id }: { id: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, project?.ready]);
 
+  // Release the media elements on leave; a paused element with a src keeps its connection and buffers.
   useEffect(
     () => () => {
-      media?.screen?.pause();
-      media?.camera?.pause();
+      for (const v of [media?.screen, media?.camera]) {
+        if (!v) continue;
+        v.pause();
+        v.removeAttribute("src");
+        v.load();
+      }
     },
     [media],
   );
@@ -213,11 +218,17 @@ export function Editor({ id }: { id: string }) {
     const check = () => {
       const raw = sessionStorage.getItem("pendingExport");
       if (!raw) return;
-      const ev = JSON.parse(raw);
+      let ev: any;
+      try {
+        ev = JSON.parse(raw);
+      } catch {
+        sessionStorage.removeItem("pendingExport");
+        return;
+      }
       if (ev.projectId !== id) return;
       sessionStorage.removeItem("pendingExport");
       // Tell the server this tab took the job (otherwise it tries another tab).
-      fetch("/api/clients/ack", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestId: ev.requestId }) });
+      fetch("/api/clients/ack", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestId: ev.requestId }) }).catch(() => {});
       pause();
       setExportOpen({ ...ev.options, byClaude: true });
     };
@@ -384,8 +395,10 @@ export function Editor({ id }: { id: string }) {
   // keyboard
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
+      // The export modal renders from this edit: no playback or edits while it's open.
+      if (exportOpen) return;
       const tag = (ev.target as HTMLElement).tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (ev.target as HTMLElement).isContentEditable) return;
       const mod = ev.metaKey || ev.ctrlKey;
       if (ev.code === "Space") {
         ev.preventDefault();
@@ -398,7 +411,7 @@ export function Editor({ id }: { id: string }) {
         rangeRef.current ? cutRange() : deleteSelected();
       } else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
         const d = (ev.shiftKey ? 1 : 1 / 30) * (ev.key === "ArrowLeft" ? -1 : 1);
-        seek(Math.max(0, timeStore.get() + d));
+        seek(Math.max(0, Math.min(project?.duration ?? Infinity, timeStore.get() + d)));
       } else if (!mod && ev.key === "z") add("zoom");
       else if (!mod && ev.key === "c") rangeRef.current ? cutRange() : add("cut");
       else if (!mod && ev.key === "i") markIn();
@@ -455,7 +468,9 @@ export function Editor({ id }: { id: string }) {
           className="title-input"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          onBlur={() => name.trim() && name !== project.name && api.rename(id, name.trim())}
+          onBlur={() => {
+            if (name.trim() && name !== project.name) api.rename(id, name.trim()).catch((e) => setError(e.message));
+          }}
           onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
         />
         <div className="spacer" />
@@ -471,10 +486,11 @@ export function Editor({ id }: { id: string }) {
           <button
             className="ghost"
             data-tip="Copy one prompt with all open comments"
-            onClick={async () => {
-              await copyText(feedbackPrompt({ id, name: project.name, edit }));
-              toast({ text: "Prompt with all comments copied. Paste it into Claude.", kind: "success" });
-            }}
+            onClick={() =>
+              copyText(feedbackPrompt({ id, name: project.name, edit }))
+                .then(() => toast({ text: "Prompt with all comments copied. Paste it into Claude.", kind: "success" }))
+                .catch(() => toast({ text: "Couldn't copy to the clipboard.", kind: "error" }))
+            }
           >
             <IconClipboard size={15} /> Copy feedback <span className="badge">{openFeedback}</span>
           </button>
