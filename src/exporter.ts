@@ -1,6 +1,7 @@
-import { outputDuration, planSegments, type EditState, type Project } from "../shared/types";
+import { outputDuration, planSegments, voicesAt, type EditState, type Project } from "../shared/types";
 import { drawFrame, outputSize, preloadImage } from "./render";
 import { api, upload } from "./api";
+import { VoicePlayer } from "./voicePlayer";
 
 export interface ExportOpts {
   height: number;
@@ -64,6 +65,8 @@ interface Deck {
   master: HTMLVideoElement;
   follower: HTMLVideoElement | null;
   gain: GainNode | null;
+  /** Mutes the recording's own sound under voice clips that replace it (separate from the crossfade gain). */
+  duck: GainNode | null;
 }
 
 /**
@@ -87,7 +90,8 @@ export async function exportVideo(
   try {
     const base = `/media/${project.id}`;
     const masterIsCamera = !project.hasScreen || project.audioIn === "camera";
-    const hasAudio = project.audioIn !== "none";
+    const voices = edit.voices ?? [];
+    const hasAudio = project.audioIn !== "none" || voices.length > 0;
     await preloadImage(edit.style.background.image);
 
     const canvas = document.createElement("canvas");
@@ -128,15 +132,40 @@ export async function exportVideo(
       const master = (masterIsCamera ? camera : screen)!;
       const follower = masterIsCamera ? screen : camera;
       let gain: GainNode | null = null;
+      let duck: GainNode | null = null;
       if (audioCtx && dest) {
         gain = audioCtx.createGain();
         gain.gain.value = 0;
-        audioCtx.createMediaElementSource(master).connect(gain).connect(dest);
+        duck = audioCtx.createGain();
+        // No recorded sound at all (a voiceover on a silent recording): keep the video's track out.
+        duck.gain.value = project.audioIn === "none" ? 0 : 1;
+        audioCtx.createMediaElementSource(master).connect(gain).connect(duck).connect(dest);
         if (follower && sink) audioCtx.createMediaElementSource(follower).connect(sink);
       }
-      return { screen, camera, master, follower, gain };
+      return { screen, camera, master, follower, gain, duck };
     };
     const decks = [await makeDeck(), await makeDeck()];
+
+    // Voice clips: decoded up front and mixed straight into the recording on the deck's clock.
+    const voicePlayer = audioCtx && dest && voices.length ? new VoicePlayer(audioCtx, dest, base) : null;
+    await voicePlayer?.load(voices);
+    let replacedNow = false;
+    const pauseVoices = () => voicePlayer?.stopAll();
+    const syncVoices = (t: number) => {
+      if (!voicePlayer) return;
+      voicePlayer.sync(voices, t);
+      const { replaced } = voicesAt(edit, t);
+      if (replaced !== replacedNow && audioCtx && project.audioIn !== "none") {
+        replacedNow = replaced;
+        const now = audioCtx.currentTime;
+        for (const d of decks) {
+          if (!d.duck) continue;
+          d.duck.gain.cancelScheduledValues(now);
+          d.duck.gain.setValueAtTime(d.duck.gain.value, now);
+          d.duck.gain.linearRampToValueAtTime(replaced ? 0 : 1, now + 0.015);
+        }
+      }
+    };
 
     const ramp = (d: Deck, to: number, secs: number) => {
       if (!d.gain || !audioCtx) return;
@@ -260,9 +289,11 @@ export async function exportVideo(
             if (rec.state === "paused") rec.resume();
           } else if (!mixing && !cur.master.ended && now - still > 120) {
             if (rec.state === "recording") rec.pause();
+            pauseVoices();
             return;
           }
 
+          syncVoices(t);
           const xStart = seg.end - X;
           if (X > 0 && next && t >= xStart) {
             if (!mixing) {
@@ -304,6 +335,7 @@ export async function exportVideo(
 
       done += seg.end - seg.start - X;
       stopDeck(cur);
+      pauseVoices();
       if (!next) break;
       if (pendingCue !== null) {
         // segment was too short for the deferred cue; make sure the next deck is ready
@@ -338,6 +370,7 @@ export async function exportVideo(
       v.removeAttribute("src");
       v.load();
     });
+
     audioCtx?.close();
   }
 }

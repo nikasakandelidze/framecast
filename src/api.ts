@@ -52,6 +52,9 @@ export const api = {
       body: file,
     }).then((r) => j<Project>(r));
   },
+  /** Upload audio for a voice clip; the server converts it and returns the stored file and its length. */
+  uploadVoice: (id: string, audio: Blob) =>
+    fetch(`/api/projects/${id}/voices`, { method: "PUT", headers: { "Content-Type": audio.type || "application/octet-stream" }, body: audio }).then((r) => j<{ file: string; duration: number }>(r)),
   info: () => fetch("/api/info").then((r) => j<{ mcpUrl: string; cwd: string; stdioScript: string; dataDir: string; nodePath: string; tsxCli: string }>(r)),
   focus: (projectId?: string) => fetch(`/api/clients/${clientId}/focus`, json("POST", { projectId })).catch(() => {}),
 };

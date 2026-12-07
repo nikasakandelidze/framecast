@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { addCut, copyText, feedbackPrompt, fmtTime, nextPlayable, outputDuration, uid, type EditState, type Project } from "../../shared/types";
+import { addCut, copyText, feedbackPrompt, fmtTime, nextPlayable, outputDuration, uid, voicesAt, type EditState, type Project, type VoiceClip } from "../../shared/types";
 import { api, clientId, setFocus, useEvents, type ProjectWithHistory } from "../api";
 import { navigate } from "../App";
 import { drawFrame, outputSize } from "../render";
+import { VoicePlayer } from "../voicePlayer";
 import { timeStore, useTime } from "../timeStore";
 import { Timeline, type Range, type Selection } from "../components/Timeline";
 import { Inspector } from "../components/Inspector";
@@ -10,7 +11,7 @@ import { ExportModal } from "../components/ExportModal";
 import type { ExportOpts } from "../exporter";
 import { CommentComposer, NoteHint } from "../components/NotesPanel";
 import { toast } from "../components/Toaster";
-import { IconArrowLeft, IconClipboard, IconComment, IconExport, IconLayout, IconPause, IconPlay, IconRedo, IconScissors, IconSilence, IconSkipBack, IconSparkle, IconSpinner, IconType, IconUndo, IconZoom } from "../components/Icons";
+import { IconArrowLeft, IconClipboard, IconComment, IconExport, IconLayout, IconMic, IconPause, IconPlay, IconRedo, IconScissors, IconSilence, IconSkipBack, IconSparkle, IconSpinner, IconType, IconUndo, IconZoom } from "../components/Icons";
 
 function makeVideo(src: string, muted: boolean) {
   const v = document.createElement("video");
@@ -102,6 +103,66 @@ export function Editor({ id }: { id: string }) {
     [media],
   );
 
+  const recordingVoice = useRef(false);
+  // Voice clips play through Web Audio (see VoicePlayer), and so does the recording's own sound once
+  // there are clips: silencing a <video> (muted or volume 0) makes Chrome drop its audio output and jump
+  // the video ~0.2 s, so the original is silenced with a gain node instead. Made on first use (a click).
+  const voicePlayer = useRef<{ ctx: AudioContext; player: VoicePlayer; original: GainNode; target: number } | null>(null);
+  const getVoicePlayer = useCallback(() => {
+    if (!voicePlayer.current && media) {
+      const ctx = new AudioContext();
+      const original = ctx.createGain();
+      ctx.createMediaElementSource(media.master).connect(original).connect(ctx.destination);
+      voicePlayer.current = { ctx, player: new VoicePlayer(ctx, ctx.destination, `/media/${id}`), original, target: 1 };
+    }
+    return voicePlayer.current;
+  }, [id, media]);
+  useEffect(() => {
+    if (media && (edit?.voices ?? []).length) getVoicePlayer()?.player.load(edit!.voices).catch((err) => setError(err.message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [edit?.voices, media, getVoicePlayer]);
+  useEffect(
+    () => () => {
+      voicePlayer.current?.player.stopAll();
+      voicePlayer.current?.ctx.close();
+      voicePlayer.current = null;
+    },
+    [media],
+  );
+
+  /** The recording's own volume: the edit's volume, or silence under a "replace" clip or while recording one. */
+  const setOriginalVolume = useCallback(
+    (silent: boolean) => {
+      const e = editRef.current;
+      if (!media || !e) return;
+      const vol = silent ? 0 : e.audio.volume;
+      const vp = voicePlayer.current;
+      if (vp) {
+        if (vp.target !== vol) {
+          vp.target = vol;
+          vp.original.gain.setTargetAtTime(vol, vp.ctx.currentTime, 0.005);
+        }
+      } else if (media.master.volume !== Math.min(1, vol)) media.master.volume = Math.min(1, vol);
+    },
+    [media],
+  );
+
+  /** Play the voice clips under source time `t` (or none, when stopped). */
+  const syncVoices = useCallback(
+    (t: number, playing: boolean) => {
+      const e = editRef.current;
+      if (!media || !e) return;
+      const vp = voicePlayer.current;
+      if (vp) {
+        if (playing) vp.player.sync(e.voices ?? [], t);
+        else vp.player.stopAll();
+      }
+      // While recording a new clip, the recording's sound stays off so it doesn't bleed into the mic.
+      setOriginalVolume((playing && voicesAt(e, t).replaced) || recordingVoice.current);
+    },
+    [media, setOriginalVolume],
+  );
+
   const seek = useCallback(
     (t: number) => {
       if (!media) return;
@@ -117,7 +178,8 @@ export function Editor({ id }: { id: string }) {
     media?.follower?.pause();
     playingRef.current = false;
     setPlaying(false);
-  }, [media]);
+    syncVoices(0, false);
+  }, [media, syncVoices]);
 
   const play = useCallback(() => {
     if (!media || !editRef.current) return;
@@ -126,11 +188,116 @@ export function Editor({ id }: { id: string }) {
     if (t >= e.trim.end - 0.05 || t < e.trim.start) t = e.trim.start;
     const np = nextPlayable(e, t);
     seek(np ?? e.trim.start);
+    const vp = e.voices?.length ? getVoicePlayer() : voicePlayer.current;
+    if (vp && vp.ctx.state !== "running") vp.ctx.resume();
     media.master.play().catch(() => {});
     media.follower?.play().catch(() => {});
     playingRef.current = true;
     setPlaying(true);
-  }, [media, seek]);
+  }, [media, seek, getVoicePlayer]);
+
+  // ---- voice clips: record over the video, or import a file ----
+  type VoiceRec = { rec: MediaRecorder; stream: MediaStream; at: number; start: number; chunks: Blob[]; phase: "lead" | "rec"; cancelled: boolean };
+  const voiceRec = useRef<VoiceRec | null>(null);
+  const [voicePhase, setVoicePhase] = useState<"lead" | "rec" | null>(null);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const voiceTick = useRef<(t: number) => void>(() => {});
+
+  const addVoiceClip = (r: { file: string; duration: number }, start: number, message: string) => {
+    const e = editRef.current;
+    if (!e) return;
+    const v: VoiceClip = { id: uid("v_"), start: +start.toFixed(3), end: +(start + r.duration).toFixed(3), offset: 0, file: r.file, fileDuration: r.duration, gain: 1, mode: "replace" };
+    commit({ ...e, voices: [...(e.voices ?? []), v] }, message);
+    setSelection({ kind: "voice", id: v.id });
+  };
+
+  const finishVoice = async (cancel = false) => {
+    const st = voiceRec.current;
+    if (!st || !media) return;
+    voiceRec.current = null;
+    recordingVoice.current = false;
+    setVoicePhase(null);
+    const endT = media.master.currentTime;
+    pause();
+    const stopped = new Promise<void>((r) => (st.rec.onstop = () => r()));
+    const started = st.rec.state !== "inactive";
+    if (started) st.rec.stop();
+    if (started) await stopped;
+    st.stream.getTracks().forEach((tr) => tr.stop());
+    if (cancel || st.cancelled) return flash("Voice recording discarded");
+    if (!started || endT - st.start < 0.25) return flash("Nothing recorded. Keep the video playing while you speak.");
+    setVoiceBusy(true);
+    try {
+      const r = await api.uploadVoice(id, new Blob(st.chunks, { type: st.rec.mimeType || "audio/webm" }));
+      addVoiceClip(r, st.start, "Recorded voice clip");
+      flash(`Voice clip added at ${fmtTime(st.start)}`, true);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+
+  voiceTick.current = (t: number) => {
+    const st = voiceRec.current;
+    const e = editRef.current;
+    if (!st || !e || !media) return;
+    if (st.phase === "lead") {
+      if (t < st.at - 0.01) return;
+      st.phase = "rec";
+      setVoicePhase("rec");
+      recordingVoice.current = true;
+      setOriginalVolume(true);
+      // The mic is captured from start(); the "start" event fires later, so time the clip from here.
+      st.start = media.master.currentTime;
+      st.rec.start(250);
+      return;
+    }
+    // A cut or the end would make the video jump while the mic keeps going: end the clip there.
+    const np = nextPlayable(e, t);
+    if (np === null || np - t > 0.03 || t >= e.trim.end - 0.02) finishVoice();
+  };
+
+  const startVoice = async () => {
+    const e = editRef.current;
+    if (!media || !e || voiceRec.current || voiceBusy) return;
+    const at = timeStore.get();
+    if (at < e.trim.start || at >= e.trim.end - 0.3) return flash("Put the playhead where the new line should start");
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false, channelCount: 1 } });
+    } catch (err: any) {
+      setError(`Microphone: ${err.message}`);
+      return;
+    }
+    const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported(m));
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 128_000 } : undefined);
+    const st: VoiceRec = { rec, stream, at, start: at, chunks: [], phase: "lead", cancelled: false };
+    rec.ondataavailable = (ev) => ev.data.size && st.chunks.push(ev.data);
+    voiceRec.current = st;
+    getVoicePlayer();
+    setSelection(null);
+    setVoicePhase("lead");
+    // Two seconds of lead-in with the original sound, so you can catch the rhythm before you speak.
+    pause();
+    seek(Math.max(e.trim.start, at - 2));
+    play();
+  };
+
+  const voiceInput = useRef<HTMLInputElement>(null);
+  const importVoice = async (file: File) => {
+    const at = timeStore.get();
+    setVoiceBusy(true);
+    try {
+      const r = await api.uploadVoice(id, file);
+      addVoiceClip(r, at, "Imported voice clip");
+      flash(`Added ${file.name} at ${fmtTime(at)}`, true);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
 
   // ---- render loop ----
   useEffect(() => {
@@ -141,6 +308,7 @@ export function Editor({ id }: { id: string }) {
       const c = canvasRef.current;
       if (e && c) {
         let t = media.master.currentTime;
+        if (playingRef.current) voiceTick.current(t);
         if (playingRef.current) {
           const np = nextPlayable(e, t);
           if (np === null || t >= e.trim.end) {
@@ -152,6 +320,7 @@ export function Editor({ id }: { id: string }) {
           }
           if (media.follower && Math.abs(media.follower.currentTime - t) > 0.15) media.follower.currentTime = t;
           timeStore.set(t);
+          syncVoices(t, playingRef.current);
         }
         const { w, h } = outputSize(e.style.aspect, 1080);
         if (c.width !== w || c.height !== h) {
@@ -164,11 +333,9 @@ export function Editor({ id }: { id: string }) {
     };
     loop();
     return () => cancelAnimationFrame(raf);
-  }, [media, pause, seek, project?.screenSize.w, project?.screenSize.h]);
+  }, [media, pause, seek, syncVoices, project?.screenSize.w, project?.screenSize.h]);
 
-  useEffect(() => {
-    if (media) media.master.volume = Math.min(1, edit?.audio.volume ?? 1);
-  }, [media, edit?.audio.volume]);
+  useEffect(() => setOriginalVolume(false), [setOriginalVolume, edit?.audio.volume]);
 
   // ---- persistence ----
   const commit = useCallback(
@@ -201,8 +368,8 @@ export function Editor({ id }: { id: string }) {
       if (a && a.at > lastActivity.current) {
         toast({ text: a.message, kind: a.source === "claude" ? "claude" : "default" });
         if (before) {
-          const oldIds = new Set([...before.zooms, ...before.cuts, ...before.layouts, ...before.texts, ...(before.notes ?? [])].map((x) => x.id));
-          const fresh = [...p.edit.zooms, ...p.edit.cuts, ...p.edit.layouts, ...p.edit.texts, ...p.edit.notes].filter((x) => !oldIds.has(x.id));
+          const oldIds = new Set([...before.zooms, ...before.cuts, ...before.layouts, ...before.texts, ...(before.notes ?? []), ...(before.voices ?? [])].map((x) => x.id));
+          const fresh = [...p.edit.zooms, ...p.edit.cuts, ...p.edit.layouts, ...p.edit.texts, ...p.edit.notes, ...(p.edit.voices ?? [])].filter((x) => !oldIds.has(x.id));
           if (fresh.length) {
             setFlashIds(new Set(fresh.map((x) => x.id)));
             setTimeout(() => setFlashIds(new Set()), 2500);
@@ -351,10 +518,11 @@ export function Editor({ id }: { id: string }) {
   const deleteSelected = () => {
     const e = editRef.current;
     if (!e || !selection) return;
-    const key = ({ zoom: "zooms", cut: "cuts", layout: "layouts", text: "texts" } as const)[selection.kind];
-    commit({ ...e, [key]: (e[key] as { id: string }[]).filter((x) => x.id !== selection.id) }, `Deleted ${selection.kind}`);
+    const key = ({ zoom: "zooms", cut: "cuts", layout: "layouts", text: "texts", voice: "voices" } as const)[selection.kind];
+    commit({ ...e, [key]: (e[key] as { id: string }[]).filter((x) => x.id !== selection.id) }, `Deleted ${selection.kind === "voice" ? "voice clip" : selection.kind}`);
     setSelection(null);
-    flash(selection.kind === "cut" ? "Cut restored" : `Deleted ${selection.kind}`, true);
+    const what = selection.kind === "voice" ? "voice clip" : selection.kind;
+    flash(selection.kind === "cut" ? "Cut restored" : `Deleted ${what}`, true);
   };
 
   const openNote = (noteId: string) => {
@@ -405,6 +573,11 @@ export function Editor({ id }: { id: string }) {
       const tag = (ev.target as HTMLElement).tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (ev.target as HTMLElement).isContentEditable) return;
       const mod = ev.metaKey || ev.ctrlKey;
+      if (voiceRec.current && (ev.code === "Space" || ev.key === "Escape")) {
+        ev.preventDefault();
+        finishVoice(ev.key === "Escape");
+        return;
+      }
       if (ev.code === "Space") {
         ev.preventDefault();
         playingRef.current ? pause() : play();
@@ -528,6 +701,11 @@ export function Editor({ id }: { id: string }) {
                 <IconPlay size={26} />
               </div>
               <NoteHint notes={edit.notes} onOpen={openNote} />
+              {voicePhase && (
+                <div className={"voice-banner " + voicePhase}>
+                  {voicePhase === "lead" ? "Get ready…" : <><span className="rec-dot" /> Recording your voice · <kbd>space</kbd> to stop · <kbd>esc</kbd> to discard</>}
+                </div>
+              )}
               <CommentComposer open={composeAt != null} time={composeAt ?? 0} onSubmit={submitNote} onClose={() => setComposeAt(null)} />
             </div>
           </div>
@@ -567,6 +745,14 @@ export function Editor({ id }: { id: string }) {
               </button>
               <button className="tool" onClick={() => add("text")} data-tip="Text at playhead · T">
                 <IconType size={15} /> <span>Text</span>
+              </button>
+              <button
+                className={"tool" + (voicePhase ? " recording" : "")}
+                onClick={() => (voicePhase ? finishVoice() : startVoice())}
+                disabled={voiceBusy}
+                data-tip={voicePhase ? "Stop · space (esc discards)" : "Record a new line over the video, from the playhead"}
+              >
+                {voiceBusy ? <IconSpinner size={15} /> : <IconMic size={15} />} <span>{voicePhase ? "Stop" : voiceBusy ? "Saving…" : "Voice"}</span>
               </button>
               <span className="toolbar-sep" />
               <button className={"tool comment" + (composeAt != null ? " on" : "")} onClick={() => addNote()} data-tip="Private comment · N">
@@ -617,6 +803,25 @@ export function Editor({ id }: { id: string }) {
             }}
             focusNoteId={focusNoteId}
             onCompose={() => addNote()}
+            onRecordVoice={startVoice}
+            onPreview={(t) => {
+              pause();
+              seek(t);
+              play();
+            }}
+            onImportVoice={() => voiceInput.current?.click()}
+            voiceBusy={voiceBusy || !!voicePhase}
+          />
+          <input
+            ref={voiceInput}
+            type="file"
+            accept="audio/*,video/*"
+            hidden
+            onChange={(ev) => {
+              const f = ev.target.files?.[0];
+              ev.target.value = "";
+              if (f) importVoice(f);
+            }}
           />
         </aside>
       </div>

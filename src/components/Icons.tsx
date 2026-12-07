@@ -35,6 +35,7 @@ export const IconPause = make(<><rect x="6" y="4" width="4.5" height="16" rx="1.
 export const IconSkipBack = make(<><path d="M19 20 9 12l10-8v16Z" /><path d="M5 19V5" /></>);
 export const IconZoom = make(<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5M11 8v6M8 11h6" /></>);
 export const IconScissors = make(<><circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12" /></>);
+export const IconMic = make(<><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8" /></>);
 export const IconSilence = make(<><path d="M11 5 6 9H2v6h4l5 4V5Z" /><path d="m22 9-6 6M16 9l6 6" /></>);
 export const IconLayout = make(<><rect x="3" y="3" width="18" height="18" rx="3" /><path d="M3 9h18M9 21V9" /></>);
 export const IconType = make(<><path d="M4 7V5h16v2M9 19h6M12 5v14" /></>);

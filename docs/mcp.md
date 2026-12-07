@@ -138,8 +138,8 @@ Tools that add items return only the items that call created (with their ids, an
 | `set_trim` | Set the in and out points (`start`, `end`, at least 0.1 s apart; an end past the recording is clamped). Returns the trim. |
 | `set_layout_segments` | Layout per range (`pip` = bubble, `screen`, `camera`, `split`) and an optional `default_mode`. Returns the new segments. |
 | `add_texts` | Text overlays with style `title`, `lower-third`, `caption` or `badge`, plus optional `subtitle`. Returns the new overlays. |
-| `remove_items` | Remove zooms, cuts, layouts, texts or notes by id. Reports ids it couldn't find. |
-| `clear` | Remove all items of the given `kinds` (`zooms`, `cuts`, `layouts`, `texts`, `notes`). |
+| `remove_items` | Remove zooms, cuts, layouts, texts, voice clips or notes by id. Reports ids it couldn't find. |
+| `clear` | Remove all items of the given `kinds` (`zooms`, `cuts`, `layouts`, `texts`, `notes`, `voices`). |
 | `undo` / `redo` | Undo or redo the last edit, yours or the user's. An error if there is nothing to undo or redo (history is kept in memory and resets when the app restarts). |
 
 ### Style

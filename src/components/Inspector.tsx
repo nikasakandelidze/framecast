@@ -2,7 +2,7 @@ import { useState } from "react";
 import { fmtTime, LIMITS, type EditState, type Project, type TextStyle } from "../../shared/types";
 import type { Selection } from "./Timeline";
 import { CameraControls, Field, FrameControls, LAYOUT_OPTIONS, Segmented, Slider, Tabs } from "./StyleControls";
-import { IconArrowLeft, IconLayout, IconRestore, IconScissors, IconSparkle, IconTrash, IconType, IconZoom } from "./Icons";
+import { IconArrowLeft, IconLayout, IconMic, IconPlay, IconRestore, IconScissors, IconSparkle, IconTrash, IconType, IconZoom } from "./Icons";
 import { Avatar } from "./NotesPanel";
 import { FocusPicker } from "./FocusPicker";
 import { CropPicker } from "./CropPicker";
@@ -22,6 +22,10 @@ interface Props {
   onSeek: (t: number) => void;
   focusNoteId: string | null;
   onCompose: () => void;
+  onRecordVoice: () => void;
+  onImportVoice: () => void;
+  onPreview: (t: number) => void;
+  voiceBusy: boolean;
 }
 
 function TimeInputs({ start, end, onChange }: { start: number; end: number; onChange: (s: number, e: number) => void }) {
@@ -37,16 +41,16 @@ function TimeInputs({ start, end, onChange }: { start: number; end: number; onCh
   );
 }
 
-export function Inspector({ project, edit, selection, onSelect, onLocal, onCommit, screenVideo, tab, setTab, onSeek, focusNoteId, onCompose }: Props) {
+export function Inspector({ project, edit, selection, onSelect, onLocal, onCommit, screenVideo, tab, setTab, onSeek, focusNoteId, onCompose, onRecordVoice, onImportVoice, onPreview, voiceBusy }: Props) {
   const [textDraft, setTextDraft] = useState<string | null>(null);
 
-  const patchItem = (listKey: "zooms" | "cuts" | "layouts" | "texts", id: string, patch: Record<string, unknown>, msg?: string) => {
+  const patchItem = (listKey: "zooms" | "cuts" | "layouts" | "texts" | "voices", id: string, patch: Record<string, unknown>, msg?: string) => {
     const list = (edit[listKey] as any[]).map((it) => (it.id === id ? { ...it, ...patch } : it));
     const next = { ...edit, [listKey]: list };
     if (msg) onCommit(next, msg);
     else onLocal(next);
   };
-  const removeItem = (listKey: "zooms" | "cuts" | "layouts" | "texts", id: string, what: string) => {
+  const removeItem = (listKey: "zooms" | "cuts" | "layouts" | "texts" | "voices", id: string, what: string) => {
     onCommit({ ...edit, [listKey]: (edit[listKey] as any[]).filter((it) => it.id !== id) }, `Deleted ${what}`);
     onSelect(null);
   };
@@ -176,6 +180,57 @@ export function Inspector({ project, edit, selection, onSelect, onLocal, onCommi
         </div>
       );
     }
+    if (selection.kind === "voice") {
+      const v = edit.voices.find((x) => x.id === selection.id);
+      if (!v) return null;
+      const nudge = (d: number) => {
+        const start = Math.max(0, +(v.start + d).toFixed(3));
+        patchItem("voices", v.id, { start, end: +(v.end + (start - v.start)).toFixed(3) }, d < 0 ? "Voice clip earlier" : "Voice clip later");
+      };
+      return (
+        <div className="inspector slide-in" key={selection.id}>
+          <div className="insp-head">
+            {close}
+            <span className="insp-icon voice"><IconMic size={14} /></span>
+            <h3>Voice clip</h3>
+            <button className="danger small" onClick={() => removeItem("voices", v.id, "voice clip")}>
+              <IconTrash size={13} /> Delete
+            </button>
+          </div>
+          <button onClick={() => onPreview(Math.max(edit.trim.start, v.start - 1.5))}>
+            <IconPlay size={13} /> Play from just before it
+          </button>
+          <Field label="Sync" hint="move it to match your lips">
+            <div className="row nudge">
+              <button onClick={() => nudge(-0.1)}>−0.1s</button>
+              <button onClick={() => nudge(-1 / 30)}>−1 frame</button>
+              <button onClick={() => nudge(1 / 30)}>+1 frame</button>
+              <button onClick={() => nudge(0.1)}>+0.1s</button>
+            </div>
+          </Field>
+          <Field label="Original sound">
+            <Segmented
+              value={v.mode}
+              options={[
+                { value: "replace", label: "Muted" },
+                { value: "mix", label: "Mixed in" },
+              ]}
+              onChange={(mode) => patchItem("voices", v.id, { mode }, mode === "replace" ? "Voice clip replaces the sound" : "Voice clip mixed in")}
+            />
+          </Field>
+          <p className="muted small">{v.mode === "replace" ? "The recording's own sound is muted while this clip plays." : "The clip plays on top of the recording's own sound."}</p>
+          <Field label="Volume">
+            <Slider value={v.gain} min={0} max={2} step={0.05} fmt={(g) => `${Math.round(g * 100)}%`} onChange={(gain) => patchItem("voices", v.id, { gain })} onCommit={() => onCommit(edit, "Voice clip volume")} />
+          </Field>
+          <TimeInputs
+            start={v.start}
+            end={v.end}
+            onChange={(start, end) => patchItem("voices", v.id, start !== v.start ? { start, end: +(v.end + (start - v.start)).toFixed(3) } : { end }, "Voice clip timing")}
+          />
+          <p className="muted small">Drag the clip on the timeline to move it; drag its edges to trim it.</p>
+        </div>
+      );
+    }
   }
 
   const set = <K extends keyof EditState>(k: K, v: EditState[K], msg?: string) => {
@@ -234,6 +289,29 @@ export function Inspector({ project, edit, selection, onSelect, onLocal, onCommi
           <Field label="Volume">
             <Slider value={edit.audio.volume} min={0} max={2} step={0.05} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(volume) => set("audio", { ...edit.audio, volume })} onCommit={() => onCommit(edit, "Volume")} />
           </Field>
+          <Field label="Voice clips" hint="re-record a line or add a voiceover">
+            <div className="row">
+              <button onClick={onRecordVoice} disabled={voiceBusy}>
+                <IconMic size={13} /> Record at playhead
+              </button>
+              <button onClick={onImportVoice} disabled={voiceBusy}>
+                Import audio…
+              </button>
+            </div>
+          </Field>
+          <p className="muted small">Recording plays two seconds before the playhead, then mutes the video and records your mic while the picture keeps playing, so you can speak in sync with your lips. Clips appear on the Voice lane.</p>
+          {edit.voices.length > 0 && (
+            <ul className="voice-list">
+              {edit.voices.map((v) => (
+                <li key={v.id}>
+                  <button className="ghost" onClick={() => onSelect({ kind: "voice", id: v.id })}>
+                    <IconMic size={12} /> {fmtTime(v.start)}–{fmtTime(v.end)}
+                  </button>
+                  <span className="muted small">{v.mode === "replace" ? "replaces sound" : "mixed in"}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </>
       )}
       {tab === "notes" && <NotesPanel project={project} edit={edit} onLocal={onLocal} onCommit={onCommit} onSeek={onSeek} focusId={focusNoteId} onCompose={onCompose} />}

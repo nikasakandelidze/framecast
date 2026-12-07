@@ -9,6 +9,8 @@ import {
   fmtTime,
   keptSegments,
   nextPlayable,
+  voiceFileTime,
+  voicesAt,
   outputDuration,
   planSegments,
   type Cut,
@@ -138,6 +140,7 @@ test("defaultEdit shape", () => {
     layouts: [],
     texts: [],
     notes: [],
+    voices: [],
     defaultLayout: "pip",
     style: defaultStyle(),
     camera: defaultCamera(),
@@ -166,5 +169,30 @@ describe("planSegments", () => {
     const played = segs.reduce((a, s) => a + (s.end - s.start) - s.xOut, 0);
     assert.ok(Math.abs(played - outputDuration(e)) < 1e-9, `${played} vs ${outputDuration(e)}`);
     assert.ok(segs.some((s) => s.xOut > 0));
+  });
+});
+
+describe("voice clips", () => {
+  const clip = (id: string, start: number, end: number, mode: "replace" | "mix", offset = 0) => ({ id, start, end, offset, file: `voices/${id}.webm`, fileDuration: 10, gain: 1, mode });
+  const edit = { voices: [clip("a", 2, 4, "replace"), clip("b", 3, 6, "mix", 1.5)] };
+
+  test("voicesAt lists the clips under a time, end exclusive", () => {
+    assert.deepEqual(voicesAt(edit, 1.9).clips, []);
+    assert.deepEqual(voicesAt(edit, 2).clips.map((v) => v.id), ["a"]);
+    assert.deepEqual(voicesAt(edit, 3.5).clips.map((v) => v.id), ["a", "b"]);
+    assert.deepEqual(voicesAt(edit, 4).clips.map((v) => v.id), ["b"]);
+    assert.deepEqual(voicesAt(edit, 6).clips, []);
+  });
+
+  test("voicesAt mutes the recording only under a replace clip", () => {
+    assert.equal(voicesAt(edit, 3.5).replaced, true);
+    assert.equal(voicesAt(edit, 5).replaced, false);
+    assert.equal(voicesAt({ voices: undefined as any }, 5).replaced, false);
+  });
+
+  test("voiceFileTime counts from the clip's offset into its file", () => {
+    assert.equal(voiceFileTime(edit.voices[0], 3), 1);
+    assert.equal(voiceFileTime(edit.voices[1], 3), 1.5);
+    assert.equal(voiceFileTime(edit.voices[1], 5), 3.5);
   });
 });

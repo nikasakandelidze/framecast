@@ -1,13 +1,13 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fmtTime, type EditState } from "../../shared/types";
 import { timeStore, useTime } from "../timeStore";
-import { IconComment, IconLayout, IconMinus, IconPlus, IconRestore, IconScissors, IconSparkle, IconType, IconVideo, IconZoom } from "./Icons";
+import { IconComment, IconLayout, IconMic, IconMinus, IconPlus, IconRestore, IconScissors, IconSparkle, IconType, IconVideo, IconZoom } from "./Icons";
 
-export type Kind = "zoom" | "cut" | "layout" | "text";
+export type Kind = "zoom" | "cut" | "layout" | "text" | "voice";
 export type Selection = { kind: Kind; id: string } | null;
 export type Range = { start: number; end: number } | null;
 
-const LIST: Record<Kind, keyof EditState> = { zoom: "zooms", cut: "cuts", layout: "layouts", text: "texts" };
+const LIST: Record<Kind, keyof EditState> = { zoom: "zooms", cut: "cuts", layout: "layouts", text: "texts", voice: "voices" };
 const LABEL_W = 96;
 const SNAP_PX = 7;
 
@@ -32,7 +32,7 @@ interface Props {
 }
 
 type Drag =
-  | { type: "item"; kind: Kind; id: string; mode: "move" | "l" | "r"; x0: number; s0: number; e0: number; moved: boolean; snaps: number[] }
+  | { type: "item"; kind: Kind; id: string; mode: "move" | "l" | "r"; x0: number; s0: number; e0: number; o0?: number; moved: boolean; snaps: number[] }
   | { type: "trim"; side: "l" | "r"; x0: number; v0: number; snaps: number[] }
   | { type: "scrub" }
   | { type: "range"; x0: number; t0: number; moved: boolean; snaps: number[] }
@@ -199,7 +199,7 @@ export const Timeline = memo(function Timeline({ edit, duration, selection, onSe
   const snapPoints = (excludeId?: string) => {
     const e = editRef.current;
     const pts = [timeStore.get(), e.trim.start, e.trim.end, 0, D];
-    for (const k of ["zooms", "cuts", "layouts", "texts"] as const) for (const it of e[k] as { id: string; start: number; end: number }[]) if (it.id !== excludeId) pts.push(it.start, it.end);
+    for (const k of ["zooms", "cuts", "layouts", "texts", "voices"] as const) for (const it of e[k] as { id: string; start: number; end: number }[]) if (it.id !== excludeId) pts.push(it.start, it.end);
     for (const n of e.notes) if (n.id !== excludeId) pts.push(n.time);
     return pts;
   };
@@ -285,6 +285,16 @@ export const Timeline = memo(function Timeline({ edit, duration, selection, onSe
           en = s + len;
         } else if (d.mode === "l") s = Math.max(0, Math.min(d.e0 - 0.2, snap(d.s0 + dt, d.snaps)));
         else en = Math.min(D, Math.max(d.s0 + 0.2, snap(d.e0 + dt, d.snaps)));
+        if (d.kind === "voice") {
+          // A voice clip can't start before its audio does or run past its end: trimming its head moves
+          // the point in the file it starts from.
+          const v = it as unknown as { offset: number; fileDuration: number };
+          const o0 = d.o0 ?? 0;
+          if (d.mode === "l") s = Math.max(s, d.s0 - o0);
+          const offset = d.mode === "l" ? o0 + (s - d.s0) : o0;
+          en = Math.min(en, s + v.fileDuration - offset);
+          return { ...it, start: +s.toFixed(3), end: +en.toFixed(3), offset: +offset.toFixed(3) };
+        }
         return { ...it, start: +s.toFixed(3), end: +en.toFixed(3) };
       });
       onLocal({ ...cur, [key]: list });
@@ -302,7 +312,7 @@ export const Timeline = memo(function Timeline({ edit, duration, selection, onSe
         if (d.moved) onCommit({ ...editRef.current, notes: [...editRef.current.notes].sort((a, b) => a.time - b.time) }, "Moved comment");
         else onNoteClick(d.id);
       }
-      if (d.type === "item" && d.moved) onCommit(editRef.current, `${d.mode === "move" ? "Moved" : "Resized"} ${d.kind}`);
+      if (d.type === "item" && d.moved) onCommit(editRef.current, `${d.mode === "move" ? "Moved" : "Trimmed"} ${d.kind === "voice" ? "voice clip" : d.kind}`);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -319,7 +329,8 @@ export const Timeline = memo(function Timeline({ edit, duration, selection, onSe
     e.stopPropagation();
     e.preventDefault();
     onSelect({ kind, id });
-    beginDrag({ type: "item", kind, id, mode, x0: e.clientX, s0: start, e0: end, moved: false, snaps: snapPoints(id) });
+    const o0 = kind === "voice" ? editRef.current.voices.find((v) => v.id === id)?.offset : undefined;
+    beginDrag({ type: "item", kind, id, mode, x0: e.clientX, s0: start, e0: end, o0, moved: false, snaps: snapPoints(id) });
   };
 
   const ICON: Record<Kind, JSX.Element> = {
@@ -327,6 +338,7 @@ export const Timeline = memo(function Timeline({ edit, duration, selection, onSe
     cut: <IconScissors size={12} />,
     layout: <IconLayout size={12} />,
     text: <IconType size={12} />,
+    voice: <IconMic size={12} />,
   };
 
   const block = (kind: Kind, it: { id: string; start: number; end: number }, label: string, cls = "") => {
@@ -471,6 +483,14 @@ export const Timeline = memo(function Timeline({ edit, duration, selection, onSe
               )}
             </div>
           </div>
+          {(edit.voices ?? []).length > 0 && (
+            <div className="tl-row" onPointerDown={bg}>
+              {lane(<IconMic size={13} />, "Voice", "voice")}
+              <div className="tl-track" style={{ width: inner }}>
+                {edit.voices.map((v) => block("voice", v, `${v.mode === "mix" ? "Mix" : "Voice"} ${(v.end - v.start).toFixed(1)}s`))}
+              </div>
+            </div>
+          )}
           <div className="tl-row" onPointerDown={bg}>
             {lane(<IconZoom size={13} />, "Zooms", "zoom")}
             <div className="tl-track" style={{ width: inner }}>

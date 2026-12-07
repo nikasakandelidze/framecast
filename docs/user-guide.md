@@ -147,7 +147,7 @@ Framing settings live in the **Frame** and **Camera** tabs of the editor. You ca
 
 ![The editor](images/editor.png)
 
-The editor has three areas: the preview, the timeline with its tracks (Video, Zooms, Layout, Text, Comments), and the inspector on the right.
+The editor has three areas: the preview, the timeline with its tracks (Video, Voice, Zooms, Layout, Text, Comments), and the inspector on the right.
 
 ### Zooms
 
@@ -176,6 +176,15 @@ Press **T** to add a text overlay. Styles:
 | `lower-third` | A name and role in the bottom left |
 | `caption` | A subtitle pill at the bottom center |
 | `badge` | A small label in the top left |
+
+### Voice clips
+
+Use a voice clip to re-record a line you fumbled, fill a spot where the mic dropped out, or add a voiceover.
+
+- **Record:** put the playhead where the line starts and click **Voice** (or **Record at playhead** in the **Audio** tab). The video plays two seconds before the playhead with its sound, then mutes and records your mic while the picture keeps playing, so you can speak in time with your lips. Press `Space` or **Stop** to finish, or `Esc` to discard. Recording also stops at a cut or the end of the video.
+- **Import:** **Import audio…** in the **Audio** tab places any audio file (WAV, MP3, M4A, WebM…) at the playhead.
+
+Clips show on the **Voice** lane. Drag one to move it, or drag its edges to trim it. Select it to nudge it by a frame or 0.1 s until it matches your lips, set its volume, and choose whether the recording's own sound is **Muted** under it (the default) or **Mixed in**. The preview and the export both play clips; the export applies **Studio sound** to them along with the rest of the audio.
 
 ### Undo and history
 
@@ -233,6 +242,7 @@ Finished files are saved in `data/projects/<id>/exports/` and listed under **Pre
 | `[` / `]` | Trim start / end to the playhead |
 | `T` | Add a text overlay |
 | `N` | Add a note at the playhead |
+| `Space` / `Esc` while recording a voice clip | Stop / discard it |
 | `Esc` | Clear the selection |
 | `⌘Z` / `Ctrl+Z` | Undo |
 | `⇧⌘Z` / `Ctrl+Shift+Z` | Redo |

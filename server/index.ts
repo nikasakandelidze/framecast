@@ -22,7 +22,7 @@ import {
   type BusEvent,
   type ExportOptions,
 } from "./store.js";
-import { detectSilences, encodeFinal, probe, remux, run } from "./ffmpeg.js";
+import { detectSilences, encodeFinal, encodeVoice, probe, remux, run } from "./ffmpeg.js";
 import { buildMcpServer } from "./tools.js";
 import { generateMusic } from "./music.js";
 import { listUploads } from "./uploads.js";
@@ -243,6 +243,31 @@ api.put(
       fs.rmSync(raw, { force: true });
     }
     res.json({ ok: true });
+  }),
+);
+
+// A voice clip (re-recorded line or voiceover): any audio file, stored as voices/v_*.webm. The editor then
+// adds a VoiceClip pointing at it through the normal edit endpoint, so it gets undo and live sync.
+const MAX_VOICE_BYTES = 512 * 1024 ** 2;
+api.put(
+  "/projects/:id/voices",
+  wrap(async (req, res) => {
+    getProject(req.params.id);
+    const dir = path.join(projectDir(req.params.id), "voices");
+    fs.mkdirSync(dir, { recursive: true });
+    const vid = uid("v_");
+    const raw = path.join(dir, `${vid}.raw`);
+    const out = path.join(dir, `${vid}.webm`);
+    await writeBody(req, raw, MAX_VOICE_BYTES, "Audio");
+    try {
+      const duration = await encodeVoice(raw, out);
+      res.json({ file: `voices/${vid}.webm`, duration: +duration.toFixed(3) });
+    } catch {
+      fs.rmSync(out, { force: true });
+      throw new HttpError(400, "Couldn't read that audio. Use a common audio or video file (WAV, MP3, M4A, WebM…).");
+    } finally {
+      fs.rmSync(raw, { force: true });
+    }
   }),
 );
 

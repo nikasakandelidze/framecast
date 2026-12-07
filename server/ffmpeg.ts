@@ -75,6 +75,18 @@ export async function remux(input: string, output: string) {
   await run("ffmpeg", ["-y", "-v", "error", "-fflags", "+genpts", "-i", input, "-map", "0:v?", "-map", "0:a:0", "-c:v", "copy", "-af", "aresample=async=1:first_pts=0", "-c:a", "libopus", "-b:a", "192k", output]);
 }
 
+/**
+ * Turn any audio (or video) file into a mono Opus WebM voice clip that Chrome can play, and return its
+ * length. Holes are filled with silence like in remux(), so the clip keeps its timing.
+ */
+export async function encodeVoice(input: string, output: string): Promise<number> {
+  await run("ffmpeg", ["-y", "-v", "error", "-i", input, "-vn", "-map", "0:a:0", "-af", "aresample=48000:async=1:first_pts=0", "-ac", "1", "-c:a", "libopus", "-b:a", "128k", output]);
+  const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", output]);
+  const d = parseFloat(stdout.toString());
+  if (!(d > 0)) throw new Error("The audio file is empty");
+  return d;
+}
+
 export async function frameAt(file: string, t: number, width = 1280): Promise<Buffer> {
   const { stdout } = await run("ffmpeg", [
     "-v", "error", "-ss", String(Math.max(0, t)), "-i", file, "-frames:v", "1",

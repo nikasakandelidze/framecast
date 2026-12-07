@@ -55,6 +55,7 @@ export function getProject(id: string): Project {
   if (!fs.existsSync(file)) throw new HttpError(404, `Project ${id} not found`);
   const p = JSON.parse(fs.readFileSync(file, "utf8")) as Project;
   p.edit.notes ??= [];
+  p.edit.voices ??= [];
   cache.set(id, p);
   return p;
 }
@@ -179,6 +180,9 @@ function clamp(v: unknown, a: number, b: number, fallback = a): number {
   return Math.min(b, Math.max(a, n));
 }
 
+/** Voice clip files the server wrote (see the voices upload in index.ts). */
+export const VOICE_FILE = /^voices\/v_[a-z0-9]+\.webm$/;
+
 const { zoomScale: ZOOM_SCALE, minTrim: MIN_TRIM, minItem: MIN_ITEM } = LIMITS;
 
 /**
@@ -209,6 +213,17 @@ export function sanitize(e: EditState, duration: number) {
   e.cuts = fixRange(e.cuts);
   e.layouts = fixRange(e.layouts);
   e.texts = fixRange(e.texts);
+  // A voice clip may only point at an uploaded voice file, and can't play past the end of it.
+  e.voices = fixRange(
+    (e.voices ?? [])
+      .filter((v) => v && typeof v.file === "string" && VOICE_FILE.test(v.file))
+      .map((v) => {
+        const fileDuration = clamp(v.fileDuration, 0, 24 * 3600, 0);
+        const offset = clamp(v.offset, 0, fileDuration, 0);
+        const start = clamp(v.start, 0, D);
+        return { ...v, fileDuration, offset, start, end: Math.min(clamp(v.end, 0, D), start + fileDuration - offset), gain: clamp(v.gain, 0, 2, 1), mode: v.mode === "mix" ? ("mix" as const) : ("replace" as const) };
+      }),
+  );
   e.zooms = fixRange(e.zooms).map((z) => ({
     ...z,
     scale: clamp(z.scale, ZOOM_SCALE.min, ZOOM_SCALE.max, 1.8),

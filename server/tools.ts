@@ -43,6 +43,10 @@ These are NEVER rendered in the video. Read them first — they often say what t
 "cut this mistake"). Resolve notes you've handled with update_note(done=true), and use add_notes to leave the
 user review comments or questions at specific moments instead of putting text in the video.
 
+Voice clips (edit.voices) are lines the user re-recorded or imported over the video. mode "replace" mutes the
+recording's own sound while the clip plays. detect_silences only hears the recording, not the clips, so don't
+cut inside a voice clip unless asked.
+
 Prefer several small, well-described edits over one giant change so the user can follow and undo.`;
 
 const ok = (text: string, extra?: unknown) => ({
@@ -343,7 +347,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
   server.registerTool(
     "remove_items",
     {
-      description: "Remove zooms, cuts, layout segments, text overlays or private notes by id (ids are in get_project).",
+      description: "Remove zooms, cuts, layout segments, text overlays, voice clips or private notes by id (ids are in get_project).",
       inputSchema: { project_id: projectArg, ids: z.array(z.string()).min(1) },
     },
     async ({ project_id, ids }) => {
@@ -356,6 +360,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
         e.layouts = keep(e.layouts);
         e.texts = keep(e.texts);
         e.notes = keep(e.notes);
+        e.voices = keep(e.voices);
         if (!found.size) throw new Error(`No items with id ${ids.join(", ")}. Use get_project to see ids.`);
       });
       const missing = ids.filter((id) => !found.has(id));
@@ -367,7 +372,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
     "clear",
     {
       description: "Remove all items of the given kinds.",
-      inputSchema: { project_id: projectArg, kinds: z.array(z.enum(["zooms", "cuts", "layouts", "texts", "notes"])).min(1) },
+      inputSchema: { project_id: projectArg, kinds: z.array(z.enum(["zooms", "cuts", "layouts", "texts", "notes", "voices"])).min(1) },
     },
     async ({ project_id, kinds }) => {
       edit(project_id, `Claude cleared ${kinds.join(", ")}`, (e) => {

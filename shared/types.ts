@@ -92,6 +92,37 @@ export interface Note {
   done?: boolean;
 }
 
+/**
+ * Audio recorded or imported after the fact (a re-recorded line, a voiceover), placed on the timeline.
+ * Like every other item its times are source seconds; it plays from `start` to `end`.
+ */
+export interface VoiceClip {
+  id: string;
+  start: number;
+  end: number;
+  /** Seconds into the audio file that play at `start` (more than 0 once the clip's head is trimmed). */
+  offset: number;
+  /** The audio file inside the project folder, e.g. "voices/v_ab12cd3.webm". */
+  file: string;
+  /** Length of the whole audio file, so the clip can't be stretched past it. */
+  fileDuration: number;
+  /** Linear gain 0 - 2. */
+  gain: number;
+  /** "replace" mutes the recording's own audio while the clip plays; "mix" plays both. */
+  mode: "replace" | "mix";
+}
+
+/** Voice clips playing at source time `t`, and whether one of them silences the recording's own audio. */
+export function voicesAt(edit: Pick<EditState, "voices">, t: number): { clips: VoiceClip[]; replaced: boolean } {
+  const clips = (edit.voices ?? []).filter((v) => t >= v.start && t < v.end);
+  return { clips, replaced: clips.some((v) => v.mode === "replace") };
+}
+
+/** Where in its audio file a clip is at source time `t`. */
+export function voiceFileTime(v: VoiceClip, t: number): number {
+  return v.offset + (t - v.start);
+}
+
 export interface AudioSettings {
   /** Apply denoise + compression + loudness normalization on export. */
   enhance: boolean;
@@ -124,6 +155,8 @@ export interface EditState {
   texts: TextOverlay[];
   /** Private notes / markers — never rendered. */
   notes: Note[];
+  /** Re-recorded lines and voiceovers. */
+  voices: VoiceClip[];
   defaultLayout: LayoutMode;
   style: FrameStyle;
   camera: CameraStyle;
@@ -230,6 +263,7 @@ export function defaultEdit(duration: number, style?: FrameStyle, camera?: Camer
     layouts: [],
     texts: [],
     notes: [],
+    voices: [],
     defaultLayout: layout ?? "pip",
     style: style ?? defaultStyle(),
     camera: camera ?? defaultCamera(),

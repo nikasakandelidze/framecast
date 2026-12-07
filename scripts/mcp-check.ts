@@ -239,6 +239,11 @@ try {
   const cl = await call("clear", { project_id: pid, kinds: ["layouts"] });
   e = await getEdit(pid);
   check("clear", !cl.isError && e.layouts.length === 0 && e.zooms.length === 1);
+  // voice clips arrive through the editor (REST); agents can remove them like any other item
+  const withVoices = { ...(await getEdit(pid)), voices: ["v_one", "v_two"].map((id, i) => ({ id, start: i, end: i + 0.5, offset: 0, file: "voices/v_abc123.webm", fileDuration: 1, gain: 1, mode: "replace" })) };
+  await fetch(`${API}/projects/${pid}/edit`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ edit: withVoices, message: "voices" }) });
+  check("remove_items (voice clip)", !(await call("remove_items", { project_id: pid, ids: ["v_one"] })).isError && (await getEdit(pid)).voices.map((v: any) => v.id).join() === "v_two");
+  check("clear voices", !(await call("clear", { project_id: pid, kinds: ["voices"] })).isError && (await getEdit(pid)).voices.length === 0);
   await rejects("clear rejects unknown kinds", "clear", { project_id: pid, kinds: ["foo"] }, /Invalid enum|kinds/i, pid);
 
   // undo / redo restore exact states

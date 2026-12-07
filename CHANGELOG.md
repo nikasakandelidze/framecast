@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Added
 
+- Voice clips: re-record a line over the video in the editor (it plays a short lead-in, then records your mic while the picture plays so you can match your lips), or import an audio file. Clips sit on a new Voice lane, can be moved, trimmed and nudged a frame at a time, either mute the recording's own sound or mix with it, and play in the preview and the export. MCP `remove_items` and `clear` handle them too.
 - Unit and integration tests (`npm test`) using Node's built-in test runner, covering the timeline math, the renderer's zoom, layout and crop math, the project store, the server's request checks and upload handling, and the ffmpeg output parsers. `npm run check` runs everything CI runs.
 - The MCP end-to-end check now verifies the saved project after every edit, checks error messages, and confirms that a rejected batch changes nothing.
 

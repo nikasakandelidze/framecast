@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const TSX = path.join(ROOT, "node_modules", "tsx", "dist", "cli.mjs");
@@ -137,4 +138,23 @@ test("a POST from a foreign Origin is refused", async () => {
   assert.equal(r.status, 403);
   const ok = await fetch(`${API}/projects`, { headers: { Origin: "http://localhost:5173" } });
   assert.equal(ok.status, 200);
+});
+
+const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
+
+test("voice upload: converts audio to a voice clip file, rejects what isn't audio", { skip: !hasFfmpeg && "ffmpeg not on PATH" }, async () => {
+  const p = (await fetch(`${API}/projects`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => r.json())) as any;
+  const wav = path.join(tmp, "line.wav");
+  spawnSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "sine=d=1.5", wav]);
+  const r = await fetch(`${API}/projects/${p.id}/voices`, { method: "PUT", headers: { "Content-Type": "audio/wav" }, body: fs.readFileSync(wav) });
+  assert.equal(r.status, 200);
+  const body = (await r.json()) as { file: string; duration: number };
+  assert.match(body.file, /^voices\/v_[a-z0-9]+\.webm$/);
+  assert.ok(Math.abs(body.duration - 1.5) < 0.1, `duration ${body.duration}`);
+  assert.ok(fs.existsSync(path.join(DATA_DIR, p.id, body.file)));
+
+  const bad = await fetch(`${API}/projects/${p.id}/voices`, { method: "PUT", body: Buffer.from("not audio at all") });
+  assert.equal(bad.status, 400);
+  // only the good clip is left behind: no raw upload, no half-written output
+  assert.deepEqual(fs.readdirSync(path.join(DATA_DIR, p.id, "voices")), [path.basename(body.file)]);
 });

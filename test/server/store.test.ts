@@ -194,6 +194,30 @@ describe("sanitize", () => {
     assert.equal(late.end, 10);
   });
 
+  test("voice clips: only uploaded voice files, never played past the file's end", () => {
+    const v = (over: Record<string, unknown>) => ({ id: "v", start: 1, end: 4, offset: 0, file: "voices/v_abc123.webm", fileDuration: 3, gain: 1, mode: "replace", ...over });
+    const e = clean((x) => {
+      x.voices = [
+        v({ id: "ok" }),
+        v({ id: "escape", file: "../../etc/passwd" }),
+        v({ id: "abs", file: "/tmp/x.webm" }),
+        v({ id: "long", start: 5, end: 9.5 }), // 3 s file: ends at 8
+        v({ id: "trimmed", start: 2, end: 9, offset: 2 }), // 1 s left in the file: ends at 3
+        v({ id: "loud", start: 6, end: 7, gain: 9, mode: "weird" }),
+      ] as any;
+    });
+    assert.deepEqual(e.voices.map((x) => x.id), ["ok", "trimmed", "long", "loud"]);
+    assert.equal(e.voices.find((x) => x.id === "long")!.end, 8);
+    assert.equal(e.voices.find((x) => x.id === "trimmed")!.end, 3);
+    const loud = e.voices.find((x) => x.id === "loud")!;
+    assert.equal(loud.gain, 2);
+    assert.equal(loud.mode, "replace");
+  });
+
+  test("voice clips: an edit without the field gets an empty list", () => {
+    assert.deepEqual(clean((x) => delete (x as Partial<EditState>).voices).voices, []);
+  });
+
   test("trim: an unset end means the whole recording", () => {
     assert.deepEqual(clean((e) => (e.trim = { start: 2, end: 0 })).trim, { start: 2, end: 10 });
   });
