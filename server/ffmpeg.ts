@@ -30,11 +30,49 @@ export async function probe(file: string): Promise<{ duration: number; width: nu
 }
 
 /**
+ * Holes in an audio track, from ffprobe `packet=pts_time,duration_time` CSV: places where a packet starts
+ * later than the previous one ends. Packets without a duration are skipped rather than guessed.
+ */
+export function parseAudioHoles(csv: string, minGap = 0.1): { at: number; size: number }[] {
+  const packets: { pts: number; dur: number }[] = [];
+  for (const line of csv.split("\n")) {
+    const [p, d] = line.trim().split(",");
+    const pts = Number(p);
+    if (!p || !isFinite(pts)) continue;
+    packets.push({ pts, dur: d && isFinite(Number(d)) ? Number(d) : NaN });
+  }
+  packets.sort((a, b) => a.pts - b.pts);
+  const holes: { at: number; size: number }[] = [];
+  for (let i = 0; i + 1 < packets.length; i++) {
+    const end = packets[i].pts + packets[i].dur;
+    const size = packets[i + 1].pts - end;
+    if (size >= minGap) holes.push({ at: +end.toFixed(3), size: +size.toFixed(3) });
+  }
+  return holes;
+}
+
+export async function audioHoles(file: string): Promise<{ at: number; size: number }[]> {
+  if (!(await probe(file)).hasAudio) return [];
+  const { stdout } = await run("ffprobe", ["-v", "quiet", "-select_streams", "a:0", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", file]);
+  return parseAudioHoles(stdout.toString());
+}
+
+/**
  * MediaRecorder WebM files have no duration/cues, so they can't be seeked reliably.
  * Remuxing with ffmpeg (no re-encode) fixes that.
+ *
+ * The audio track can also have holes: when the mic stalls for a moment (another app grabbing it,
+ * a Bluetooth headset switching profile) Chrome keeps the timestamps right but writes no audio. Chrome's
+ * player and ffmpeg both play audio packets back to back, so everything after the hole would play
+ * early. Fill holes with silence (video still copied) so the audio is continuous and stays in sync.
  */
 export async function remux(input: string, output: string) {
-  await run("ffmpeg", ["-y", "-v", "error", "-fflags", "+genpts", "-i", input, "-c", "copy", output]);
+  const holes = await audioHoles(input);
+  if (!holes.length) {
+    await run("ffmpeg", ["-y", "-v", "error", "-fflags", "+genpts", "-i", input, "-c", "copy", output]);
+    return;
+  }
+  await run("ffmpeg", ["-y", "-v", "error", "-fflags", "+genpts", "-i", input, "-map", "0:v?", "-map", "0:a:0", "-c:v", "copy", "-af", "aresample=async=1:first_pts=0", "-c:a", "libopus", "-b:a", "192k", output]);
 }
 
 export async function frameAt(file: string, t: number, width = 1280): Promise<Buffer> {
@@ -205,7 +243,7 @@ export async function encodeFinal(
     // short videos get a shorter fade so it never starts before 0
     const fadeOut = Math.min(3, d / 2);
     mix = [
-      `[0:a]aresample=48000,${voice.join(",")},asplit=2[vo][sc]`,
+      `[0:a]aresample=48000:async=1,${voice.join(",")},asplit=2[vo][sc]`,
       `[1:a]aresample=48000,volume=${opts.music.level.toFixed(1)}dB,afade=t=in:d=2.5,afade=t=out:st=${Math.max(0, d - fadeOut).toFixed(2)}:d=${fadeOut.toFixed(2)},atrim=0:${d.toFixed(2)}[mu]`,
       // duck the bed ~10 dB under speech; slow release so it swells back gently between sentences
       `[mu][sc]sidechaincompress=threshold=0.02:ratio=8:attack=25:release=550:knee=3:makeup=1[duck]`,
@@ -213,7 +251,8 @@ export async function encodeFinal(
       `[vs][duck]amix=inputs=2:duration=first:normalize=0`,
     ].join(";");
   } else {
-    mix = `[0:a]aresample=48000,${voice.join(",")},pan=stereo|c0=c0|c1=c0`;
+    // async=1: fill any hole in the exported audio with silence instead of closing it up
+    mix = `[0:a]aresample=48000:async=1,${voice.join(",")},pan=stereo|c0=c0|c1=c0`;
   }
   const m = await measureLoudness(inputs, mix);
   const ln = m

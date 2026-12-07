@@ -19,6 +19,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Fixed
 
+- Voice drifting off the video partway through a recording. When the mic stalls for a moment (another app grabbing it, a Bluetooth headset switching profile), Chrome leaves a hole in the audio; it is now filled with silence when the recording is saved, and the final encode fills any hole the same way, so audio stays in sync after it.
 - Security: importing a video with a crafted file extension could write outside the project folder and delete a file there.
 - Upload size limits are enforced on the bytes actually received, so chunked uploads can't bypass them, and an upload that's too large or aborted no longer leaves a partial file behind (for example a broken wallpaper in the library).
 - A browser tab that reconnected its live connection could stop receiving live edits and export requests.
